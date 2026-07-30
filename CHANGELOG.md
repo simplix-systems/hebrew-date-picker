@@ -27,6 +27,10 @@ This project follows [Semantic Versioning](https://semver.org/) and the
   (`examples/stackblitz-vue`).
 
 ### Changed
+- **Precision-aware `.hdp-preview`.** The equivalent-date preview now matches the
+  picker's precision: at `month` it shows only the month + year, at `year` only
+  the year (with the millennium letter on the Hebrew side, e.g. `ה׳תשפ״ו`) — the
+  day is no longer shown for month/year pickers.
 - The parasha (Shabbat) row in the day tooltip no longer shows a colored dot —
   it's text-only; holiday rows keep their dots.
 

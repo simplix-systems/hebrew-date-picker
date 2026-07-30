@@ -7,7 +7,8 @@ import {
   hebDayGematria,
   hebYearGematria,
   hebYearGematriaFull,
-  hebFullString
+  hebFullString,
+  hebMonthYearLabel
 } from './hebrew';
 import { getDayEvents } from './jewish-events';
 import { toISO, parseISO, gregMonthNames, compareISO, MIN_ISO, MIN_DATE, clampToMin } from './dates';
@@ -800,10 +801,30 @@ export class CalendarView {
       this.root.appendChild(node);
     }
     if (this.opt.type === 'gregorian') {
-      node.textContent = `${this.opt.labels.hebrewPreview}: ${hebFullString(this.greg)}`;
+      // Show the Hebrew equivalent at the SAME precision as the picker: a full
+      // day, month + year, or just the year — never the day for month/year.
+      let text: string;
+      if (this.opt.precision === 'year') {
+        text = hebYearGematriaFull(gregToHebParts(this.greg).year);
+      } else if (this.opt.precision === 'month') {
+        text = hebMonthYearLabel(this.greg);
+      } else {
+        text = hebFullString(this.greg);
+      }
+      node.textContent = `${this.opt.labels.hebrewPreview}: ${text}`;
     } else {
       const g = hebToGreg(this.heb.year, this.heb.month, this.heb.day);
-      node.textContent = `${this.opt.labels.gregorianPreview}: ${g ? g.toLocaleDateString(this.opt.locale) : '—'}`;
+      let text = '—';
+      if (g) {
+        if (this.opt.precision === 'year') {
+          text = String(g.getFullYear());
+        } else if (this.opt.precision === 'month') {
+          text = new Intl.DateTimeFormat(this.opt.locale, { month: 'long', year: 'numeric' }).format(g);
+        } else {
+          text = g.toLocaleDateString(this.opt.locale);
+        }
+      }
+      node.textContent = `${this.opt.labels.gregorianPreview}: ${text}`;
     }
   }
 
