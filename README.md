@@ -200,6 +200,8 @@ Every option works as a prop (Vue/React/Svelte/Angular) and as a `DatePicker` co
 | `compact` | `boolean` | `false` | Minimal layout: hides the secondary date, subtitle and preview. |
 | `closeOnSelect` | `boolean` | `true` | Close the popup when a day is picked (ignored when `time` is on — confirm with OK). |
 | `presets` | `boolean \| RangePreset[]` | `false` | Range mode: quick-range sidebar (today, yesterday, last 7/30 days, this/last month, this/last year + custom). "This month" / "last month/year" are full Hebrew/civil spans (on the Hebrew tab: 1 Tishrei → 29 Elul); "this year" is a rolling window — same day one year back → today. Pass an array of `{ label, range }` to customize. |
+| `iconOnly` | `boolean` | `false` | Input mode: render just a calendar-icon button instead of a text field (a trigger, no visible/typed value). |
+| `allowInput` | `boolean` | `true` | Input mode: allow free date typing in the field (only ever applies to a Gregorian day, single). When on, clicking the field opens the picker with the caret ready and keeps the field visible; `false` = click-to-open only. |
 | `labels` | `Partial<PickerLabels>` | — | Override any visible text (see below). |
 
 **Events / binding**

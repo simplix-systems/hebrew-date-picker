@@ -222,6 +222,8 @@
         </div>
         <label class="chk"><input type="checkbox" id="closeOnSelect" checked /> <span>closeOnSelect</span></label>
         <label class="chk"><input type="checkbox" id="openOnInputClick" checked /> <span data-i18n="openOnInput">openOnInputClick</span></label>
+        <label class="chk"><input type="checkbox" id="iconOnly" /> <span data-i18n="c_iconOnly">iconOnly (רק סמל לוח)</span></label>
+        <label class="chk"><input type="checkbox" id="allowInput" checked /> <span data-i18n="c_allowInput">allowInput (הקלדה חופשית)</span></label>
       </div>
 
       <div class="divider"></div>
@@ -314,7 +316,8 @@
         s_time: 'שעה', c_time: 'בורר שעה', c_seconds: 'שניות', ts_native: 'מכשיר', ts_clock: 'שעון',
         result: 'תוצאה', typed: 'הוקלד', pasted: 'הודבק', calWord: 'לוח', rangeWord: 'טווח', clickToPick: 'לחצו לבחירת תאריך', clearTitle: 'נקה', copy: 'העתק', copied: 'הועתק ✓',
         openOnInput: 'פתיחה בלחיצה על ה-input', p_range: 'טווח תאריכים (min / max)', minLbl: 'מ-', maxLbl: 'עד',
-        pickDate: 'בחירת תאריך', c_presets: 'טווחים מהירים (presets)'
+        pickDate: 'בחירת תאריך', c_presets: 'טווחים מהירים (presets)',
+        c_iconOnly: 'iconOnly (רק סמל לוח)', c_allowInput: 'allowInput (הקלדה חופשית)'
       },
       en: {
         title: 'Hebrew Date Picker', subtitle: 'Play with every prop — the picker updates live', kbd: 'Keyboard shortcuts test',
@@ -328,7 +331,8 @@
         s_time: 'Time', c_time: 'time (time picker)', c_seconds: 'seconds', ts_native: 'native', ts_clock: 'clock',
         result: 'Result', typed: 'typed', pasted: 'pasted', calWord: 'cal', rangeWord: 'range', clickToPick: 'Click to pick a date', clearTitle: 'Clear', copy: 'Copy', copied: 'Copied ✓',
         openOnInput: 'openOnInputClick', p_range: 'date range (min / max)', minLbl: 'min', maxLbl: 'max',
-        pickDate: 'Pick a date', c_presets: 'presets (quick ranges)'
+        pickDate: 'Pick a date', c_presets: 'presets (quick ranges)',
+        c_iconOnly: 'iconOnly (calendar button)', c_allowInput: 'allowInput (free typing)'
       }
     };
     let uiLang = 'he';
@@ -387,6 +391,11 @@
       if (minISO) o.min = minISO;
       if (maxISO) o.max = maxISO;
       if (o.mode === 'range' && chk('presets')) o.presets = true;
+      // Input-layer options (only meaningful in showInput mode).
+      if (chk('showInput')) {
+        if (chk('iconOnly')) o.iconOnly = true;
+        if (!chk('allowInput')) o.allowInput = false;
+      }
       if (chk('usecolor')) o.primaryColor = document.getElementById('primaryColor').value;
       return o;
     }
@@ -499,8 +508,38 @@
     function buildInput(opts) {
       const isRange = opts.mode === 'range';
       // Only a single Gregorian day is numerically editable; range / month /
-      // year / Hebrew display are click-to-open only.
-      const editable = opts.displayCalendar === 'gregorian' && opts.precision === 'day' && !isRange;
+      // year / Hebrew display are click-to-open only. `allowInput: false` also
+      // disables typing (click-to-open only).
+      const editable = opts.allowInput !== false && opts.displayCalendar === 'gregorian' && opts.precision === 'day' && !isRange;
+
+      // iconOnly: render just a calendar-icon trigger (no text field).
+      if (opts.iconOnly) {
+        const w = document.createElement('div');
+        w.className = 'hdp-field hdp-field-icononly';
+        w.style.width = 'auto';
+        w.innerHTML =
+          '<button class="hdp-icon-btn" type="button" aria-label="' + t('clickToPick') + '">' +
+          '<svg class="hdp-cal-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg></button>';
+        const btn = w.querySelector('.hdp-icon-btn');
+        const mark = () => btn.classList.toggle('is-selected',
+          isRange ? !!(currentValue && (currentValue.start || currentValue.end)) : !!currentValue);
+        let isOpen = false;
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          if (isOpen) return;
+          picker = new DatePicker({
+            ...opts, inline: false, value: currentValue || null,
+            onClose: () => { isOpen = false; },
+            onSelect: (r) => {
+              currentValue = 'iso' in r ? r.iso : { start: r.start, end: r.end };
+              out.textContent = fmtResult(r); mark();
+            }
+          }).open(btn);
+          isOpen = true; applyColor();
+        });
+        mark();
+        return w;
+      }
 
       const wrap = document.createElement('div');
       wrap.className = 'di-wrap';
@@ -544,6 +583,10 @@
           // Reopen on the previously-chosen value so the range (or date) is
           // shown and can be adjusted.
           ...opts, inline: false, value: currentValue || null,
+          // Typeable field: keep the caret in the input (don't focus the grid)
+          // and keep the input visible (panel above/below, may overflow — scroll).
+          autoFocus: !editable,
+          keepAnchorVisible: editable,
           // NOTE: DatePicker.open() calls close() internally at its start, which
           // fires this onClose once — that's why we set `isOpen = true` only
           // AFTER .open() returns (below), so the flag ends up correct.
@@ -654,7 +697,8 @@
       outsideDays: true, diaspora: false, compact: false, rounded: false,
       headerBorder: true, time: false, seconds: false, timeFormat: '24',
       timeStyle: 'native', displayCalendar: 'hebrew', closeOnSelect: true,
-      openOnInputClick: true, lang: 'he', theme: 'light', presets: false
+      openOnInputClick: true, lang: 'he', theme: 'light', presets: false,
+      iconOnly: false, allowInput: true
     };
     // Which props to surface, and only when they differ from the default.
     function activeProps() {
@@ -663,9 +707,10 @@
       const order = ['calendar','mode','presets','precision','size','theme','lang','displayCalendar',
         'min','max','rounded','headerBorder','highlightHolidays','highlightShabbat','showParasha',
         'outsideDays','diaspora','compact','time','seconds','timeFormat','timeStyle',
-        'closeOnSelect','openOnInputClick','primaryColor'];
+        'closeOnSelect','openOnInputClick','iconOnly','allowInput','primaryColor'];
       // input-only props are dropped for the inline demo
-      return order.filter(k => keep(k) && !(['displayCalendar','openOnInputClick'].includes(k) && !lastIsInput))
+      const inputOnly = ['displayCalendar','openOnInputClick','iconOnly','allowInput'];
+      return order.filter(k => keep(k) && !(inputOnly.includes(k) && !lastIsInput))
                   .map(k => [k, o[k]]);
     }
     const kebab = (k) => k.replace(/[A-Z]/g, (m) => '-' + m.toLowerCase());
@@ -733,6 +778,8 @@
         if (o.max) lines.push(`->maxDate('${o.max}')`);
         if (o.closeOnSelect === false) lines.push('->closeOnSelect(false)');
         if (o.openOnInputClick === false) lines.push('->openOnInputClick(false)');
+        if (o.iconOnly) lines.push('->iconOnly()');
+        if (o.allowInput === false) lines.push('->allowInput(false)');
         if (o.primaryColor) lines.push(`->primaryColor('${o.primaryColor}')`);
         if (o.lang) lines.push(`->lang('${o.lang}')`);
         const chain = lines.map(l => '    ' + l).join('\n');

@@ -7,6 +7,16 @@ This project follows [Semantic Versioning](https://semver.org/) and the
 ## Unreleased
 
 ### Added
+- **`iconOnly` option (input layer)** — render just a calendar-icon button
+  instead of a text field, for places that only need a trigger (no visible/typed
+  value). The trigger shows the chosen date as a tooltip and picks up an accent
+  when a value is set. Plumbed through every wrapper (`icon-only` attribute on
+  the Web Component).
+- **`allowInput` option (input layer)** — toggle free date typing in the field
+  (only ever applies to a Gregorian day in single mode). Default `true`. When on,
+  clicking the field opens the picker **with the caret ready** (the calendar no
+  longer steals focus) and positions the calendar so the field stays visible.
+  Set `false` for a click-to-open-only field.
 - **`presets` option (range mode)** — a quick-range sidebar: today, yesterday,
   last 7/30 days, this/last month, this/last year, plus a "custom" indicator.
   "This month" and "last month/year" are **full** Hebrew/civil spans — on the
@@ -27,6 +37,14 @@ This project follows [Semantic Versioning](https://semver.org/) and the
   (`examples/stackblitz-vue`).
 
 ### Changed
+- **Popup positioning now tracks the anchor and scrolls with it.** The panel is
+  placed fully above/below the input (never covering it) and follows the input's
+  live position as the page scrolls — instead of staying pinned to the viewport
+  edge in the user's face after the input has scrolled far away. The above/below
+  side is decided once at open (no mid-scroll jitter). For a typeable field
+  (`allowInput`), the calendar keeps the input visible and may overflow the
+  viewport (scroll to see the rest of the calendar). Two advanced options,
+  `keepAnchorVisible` and `autoFocus`, are set automatically by the input layer.
 - **Precision-aware `.hdp-preview`.** The equivalent-date preview now matches the
   picker's precision: at `month` it shows only the month + year, at `year` only
   the year (with the millennium letter on the Hebrew side, e.g. `ה׳תשפ״ו`) — the
