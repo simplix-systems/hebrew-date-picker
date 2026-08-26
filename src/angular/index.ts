@@ -57,6 +57,8 @@ export class HebrewDatePickerComponent
   @Input() inline = false;
   @Input() displayCalendar?: CalendarType;
   @Input() openOnInputClick?: boolean;
+  @Input() iconOnly?: boolean;
+  @Input() allowInput?: boolean;
   @Input() placeholder = '';
   @Input() min: ISODate | null = null;
   @Input() max: ISODate | null = null;
@@ -123,6 +125,8 @@ export class HebrewDatePickerComponent
       diaspora: this.diaspora,
       displayCalendar: this.displayCalendar,
       openOnInputClick: this.openOnInputClick,
+      iconOnly: this.iconOnly,
+      allowInput: this.allowInput,
       time: this.time,
       seconds: this.seconds,
       timeFormat: this.timeFormat,

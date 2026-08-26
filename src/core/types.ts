@@ -211,6 +211,33 @@ export interface PickerOptions {
   /** Input-field layer only (DateInput / wrappers): does clicking the input open the
    * picker? Honored for a Gregorian display (Hebrew always opens). Default true. */
   openOnInputClick?: boolean;
+  /**
+   * Input-field layer only: render just a calendar-icon button instead of a text
+   * field — for places that only need a trigger, not a visible/typed value.
+   * Default false.
+   */
+  iconOnly?: boolean;
+  /**
+   * Input-field layer only: allow free date typing in the field. Only takes
+   * effect for a Gregorian display in single day mode (Hebrew/range/month/year
+   * are never typeable). Default true. When on, clicking the field opens the
+   * picker with the caret ready AND positions the calendar so the field stays
+   * visible (the calendar may overflow the viewport — scroll to see the rest).
+   * When off, the field is click-to-open only.
+   */
+  allowInput?: boolean;
+  /**
+   * Popup only (advanced, set automatically by the input layer): position the
+   * panel fully above/below the anchor and let it overflow the viewport so the
+   * anchor (a typeable input) is never covered. Default false.
+   */
+  keepAnchorVisible?: boolean;
+  /**
+   * Popup only (advanced, set automatically by the input layer): focus the
+   * calendar grid on open (for keyboard navigation). Set false to keep focus on
+   * the anchor — e.g. a typeable input whose caret must stay put. Default true.
+   */
+  autoFocus?: boolean;
   /** Override any visible label. */
   labels?: Partial<PickerLabels>;
   /** Called whenever a value is committed. */

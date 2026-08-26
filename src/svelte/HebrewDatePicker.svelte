@@ -11,6 +11,8 @@
   export let inline = false;
   export let displayCalendar = undefined;
   export let openOnInputClick = undefined;
+  export let iconOnly = undefined;
+  export let allowInput = undefined;
   export let placeholder = '';
   export let min = null;
   export let max = null;
@@ -41,7 +43,8 @@
   function structural() {
     return {
       calendar, mode, precision, min, max, highlightShabbat, highlightHolidays, showParasha,
-      showTooltips, diaspora, displayCalendar, openOnInputClick, time, seconds, timeFormat,
+      showTooltips, diaspora, displayCalendar, openOnInputClick, iconOnly, allowInput,
+      time, seconds, timeFormat,
       timeStyle, primaryColor, theme, size, compact, closeOnSelect, presets, labels
     };
   }

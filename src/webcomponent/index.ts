@@ -38,7 +38,9 @@ const BOOL_ATTRS = [
   'header-border',
   'compact',
   'close-on-select',
-  'presets'
+  'presets',
+  'icon-only',
+  'allow-input'
 ];
 const OBSERVED = ['calendar', 'mode', 'precision', 'value', 'min', 'max', 'time-format', 'time-style', 'lang', 'theme', 'primary-color', 'size', ...BOOL_ATTRS];
 
@@ -118,6 +120,9 @@ export class HebrewDatePickerElement extends HTMLElement {
       compact: this.boolAttr('compact'),
       closeOnSelect: this.boolAttr('close-on-select'),
       presets: this.boolAttr('presets'),
+      // input-layer options (no-ops while the element renders inline)
+      iconOnly: this.boolAttr('icon-only'),
+      allowInput: this.boolAttr('allow-input'),
       labels: this._labels,
       value: this._value
     };

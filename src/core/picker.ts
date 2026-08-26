@@ -46,6 +46,8 @@ interface Resolved {
   compact: boolean;
   closeOnSelect: boolean;
   presets: boolean | RangePreset[];
+  keepAnchorVisible: boolean;
+  autoFocus: boolean;
   labels: PickerLabels;
   locale: string;
   onSelect?: (r: PickerResult) => void;
@@ -92,6 +94,9 @@ export class DatePicker {
   private lastFocusedCol: 'start' | 'end' = 'start';
   /** The quick-range presets sidebar (range mode, `presets` option). */
   private presetsEl: HTMLElement | null = null;
+  /** Popup: whether the panel sits above the anchor (decided once at open, then
+   * reused while repositioning so the side never jitters mid-scroll). */
+  private placeAbove = false;
 
   constructor(options: PickerOptions = {}) {
     const g = getGlobalConfig();
@@ -128,6 +133,8 @@ export class DatePicker {
       compact: options.compact ?? g.compact,
       closeOnSelect: options.closeOnSelect ?? g.closeOnSelect,
       presets: options.presets ?? false,
+      keepAnchorVisible: options.keepAnchorVisible ?? false,
+      autoFocus: options.autoFocus ?? true,
       labels: { ...baseLabels, ...(options.labels || {}) },
       locale: isEn ? 'en-US' : g.locale,
       onSelect: options.onSelect,
@@ -185,7 +192,7 @@ export class DatePicker {
     this.buildPanel();
     document.body.appendChild(this.panel);
     this.applyContrast();
-    this.position(anchor);
+    this.position(anchor, true); // decide the side (above/below) once
 
     const reposition = () => this.position(anchor);
     window.addEventListener('scroll', reposition, true);
@@ -211,7 +218,9 @@ export class DatePicker {
       document.removeEventListener('keydown', esc);
     });
 
-    if (this.views[0]) this.views[0].focus();
+    // Focus the calendar grid so keyboard nav works — unless the anchor keeps
+    // focus (e.g. a typeable input whose caret must stay put).
+    if (this.opt.autoFocus && this.views[0]) this.views[0].focus();
     return this;
   }
 
@@ -826,17 +835,41 @@ export class DatePicker {
   }
 
   // ===== Popup positioning =====
-  private position(anchor: HTMLElement): void {
+  // The panel is fixed-positioned and re-placed on every scroll/resize, tracking
+  // the anchor's LIVE rect. Because `top` is derived from the anchor each time
+  // (and NOT clamped to the viewport), the panel scrolls WITH the anchor and
+  // leaves the screen gradually as the anchor does — instead of staying pinned
+  // to the viewport edge in the user's face. The above/below side is decided
+  // once at open (so it never jitters mid-scroll); the panel always sits fully
+  // above or below the anchor, so it never covers it.
+  private position(anchor: HTMLElement, decideSide = false): void {
+    const gap = 6;
     const r = anchor.getBoundingClientRect();
     const pw = this.panel.offsetWidth;
     const ph = this.panel.offsetHeight;
-    let top = r.bottom + 6;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+
+    if (decideSide) {
+      const roomBelow = vh - r.bottom;
+      const roomAbove = r.top;
+      if (this.opt.keepAnchorVisible) {
+        // Typeable field: strongly prefer BELOW (input stays on top, caret
+        // visible, calendar overflows downward — scroll to see the rest). Flip
+        // above only when below is essentially unusable and above has more room.
+        this.placeAbove = roomBelow < 120 && roomAbove > roomBelow;
+      } else {
+        // Default: show as much of the panel as possible — flip above near the
+        // bottom of the page when that side has more room.
+        this.placeAbove = roomBelow < ph + gap && roomAbove > roomBelow;
+      }
+    }
+
+    const top = this.placeAbove ? r.top - ph - gap : r.bottom + gap;
     let left = r.left;
-    if (r.bottom + ph > window.innerHeight - 10) top = Math.max(8, r.top - ph - 6);
-    const maxTop = Math.max(8, window.innerHeight - ph - 8);
-    top = Math.max(8, Math.min(top, maxTop));
-    if (left + pw > window.innerWidth - 10) left = Math.max(8, window.innerWidth - pw - 10);
+    if (left + pw > vw - 8) left = Math.max(8, vw - pw - 8);
     if (left < 8) left = 8;
+
     this.panel.style.position = 'fixed';
     this.panel.style.top = top + 'px';
     this.panel.style.left = left + 'px';

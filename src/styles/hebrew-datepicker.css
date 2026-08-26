@@ -524,3 +524,32 @@
 }
 .hdp-field .hdp-clear.is-shown { display: inline-flex; }
 .hdp-field .hdp-clear:hover { background: var(--hdp-muted, #9ca3af); color: #fff; }
+
+/* icon-only trigger (iconOnly option) — just a calendar button, no text field */
+.hdp-field-icononly { width: auto; }
+.hdp-icon-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 40px; height: 40px; padding: 0; cursor: pointer;
+  border: 1px solid var(--hdp-border, #d1d5db);
+  border-radius: var(--hdp-radius-sm, 8px);
+  background: var(--hdp-bg, #ffffff);
+  color: var(--hdp-muted, #6b7280);
+}
+.hdp-icon-btn .hdp-cal-icon {
+  position: static; width: 20px; height: 20px; transform: none; opacity: 1;
+  pointer-events: none; color: currentColor;
+}
+.hdp-icon-btn:hover {
+  border-color: var(--hdp-primary, #4c5fd8);
+  color: var(--hdp-primary, #4c5fd8);
+  background: var(--hdp-primary-soft, rgba(76, 95, 216, 0.12));
+}
+.hdp-icon-btn:focus-visible {
+  outline: none; border-color: var(--hdp-primary, #4c5fd8);
+  box-shadow: 0 0 0 3px var(--hdp-primary-soft, rgba(76, 95, 216, 0.15));
+}
+/* accent the trigger once a date is chosen */
+.hdp-icon-btn.is-selected {
+  border-color: var(--hdp-primary, #4c5fd8);
+  color: var(--hdp-primary, #4c5fd8);
+}

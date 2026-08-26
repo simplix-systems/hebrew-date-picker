@@ -32,6 +32,10 @@ export interface HebrewDatePickerProps {
   time?: boolean;
   seconds?: boolean;
   openOnInputClick?: boolean;
+  /** Render just a calendar-icon button instead of a text field (input mode). */
+  iconOnly?: boolean;
+  /** Allow free date typing in the field (Gregorian day, single). Default true. */
+  allowInput?: boolean;
   timeFormat?: '12' | '24';
   timeStyle?: 'native' | 'dropdown' | 'stepper' | 'clock' | 'normal' | 'mobile';
   primaryColor?: string;
@@ -68,6 +72,8 @@ export function HebrewDatePicker(props: HebrewDatePickerProps) {
     diaspora: props.diaspora,
     displayCalendar: props.displayCalendar,
     openOnInputClick: props.openOnInputClick,
+    iconOnly: props.iconOnly,
+    allowInput: props.allowInput,
     time: props.time,
     seconds: props.seconds,
     timeFormat: props.timeFormat,

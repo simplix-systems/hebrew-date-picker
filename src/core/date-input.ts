@@ -55,23 +55,34 @@ export class DateInput {
   private wrap!: HTMLElement;
   private input!: HTMLInputElement;
   private clearBtn!: HTMLButtonElement;
+  private iconBtn: HTMLButtonElement | null = null;
   private picker: DatePicker | null = null;
   private isOpen = false;
   private readonly isRange: boolean;
   private readonly editable: boolean;
   private readonly openByInputClick: boolean;
+  private readonly iconOnly: boolean;
 
   constructor(opt: DateInputOptions = {}) {
     this.opt = opt;
     this.value = opt.value ?? null;
     this.isRange = opt.mode === 'range';
+    this.iconOnly = opt.iconOnly === true;
     const gregDisplay = (opt.displayCalendar ?? getGlobalConfig().displayCalendar) === 'gregorian';
-    this.editable = gregDisplay && (opt.precision ?? 'day') === 'day' && !this.isRange;
+    // Free typing works only for a Gregorian day in single mode, and only when
+    // allowInput isn't disabled. Never typeable in icon-only mode (no field).
+    this.editable =
+      !this.iconOnly &&
+      opt.allowInput !== false &&
+      gregDisplay &&
+      (opt.precision ?? 'day') === 'day' &&
+      !this.isRange;
     // openOnInputClick honored only for a Gregorian display (Hebrew always opens).
     this.openByInputClick = !gregDisplay || opt.openOnInputClick !== false;
   }
 
   mount(host: HTMLElement): this {
+    if (this.iconOnly) return this.mountIconOnly(host);
     const wrap = document.createElement('span');
     wrap.className = 'hdp-field';
     wrap.innerHTML =
@@ -112,6 +123,25 @@ export class DateInput {
 
     host.appendChild(wrap);
     this.wrap = wrap;
+    this.refresh();
+    return this;
+  }
+
+  /** Icon-only mode: render just a calendar-icon button that opens the picker —
+   * no text field, no typing, no visible/typed value. */
+  private mountIconOnly(host: HTMLElement): this {
+    const wrap = document.createElement('span');
+    wrap.className = 'hdp-field hdp-field-icononly';
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'hdp-icon-btn';
+    btn.innerHTML = CAL_ICON;
+    btn.setAttribute('aria-label', this.opt.placeholder || 'Open date picker');
+    btn.addEventListener('click', (e) => { e.stopPropagation(); this.open(); });
+    wrap.appendChild(btn);
+    host.appendChild(wrap);
+    this.wrap = wrap;
+    this.iconBtn = btn;
     this.refresh();
     return this;
   }
@@ -169,17 +199,22 @@ export class DateInput {
 
   private open(): void {
     if (this.isOpen) return;
+    const anchor = this.iconOnly ? (this.iconBtn as HTMLElement) : this.input;
     this.picker = new DatePicker({
       ...this.opt,
       inline: false,
       value: this.value ?? null,
+      // Typeable field: keep the caret in the input (don't focus the grid) and
+      // keep the input visible (panel sits fully above/below it, may overflow).
+      autoFocus: !this.editable,
+      keepAnchorVisible: this.editable,
       onClose: () => { this.isOpen = false; },
       onSelect: (r: PickerResult) => {
         this.value = 'iso' in r ? r.iso : { start: r.start, end: r.end };
         if (this.opt.onSelect) this.opt.onSelect(r);
         if (!(this.editable && document.activeElement === this.input)) this.refresh();
       }
-    }).open(this.input);
+    }).open(anchor);
     this.isOpen = true;
   }
 
@@ -202,6 +237,21 @@ export class DateInput {
   }
 
   private refresh(): void {
+    if (this.iconOnly) {
+      // No field to fill — reflect the value via a tooltip + a "has value" state
+      // (so the trigger can pick up an accent when a date is chosen).
+      if (this.iconBtn) {
+        const txt = this.isRange
+          ? (() => {
+              const v = (this.value && typeof this.value === 'object') ? this.value : { start: '', end: '' };
+              return (v.start || v.end) ? `${this.fmtOne(v.start)} – ${this.fmtOne(v.end)}` : '';
+            })()
+          : this.fmtOne(typeof this.value === 'string' ? this.value : '');
+        if (txt) this.iconBtn.title = txt; else this.iconBtn.removeAttribute('title');
+        this.iconBtn.classList.toggle('is-selected', this.hasValue());
+      }
+      return;
+    }
     if (this.isRange) {
       const v = (this.value && typeof this.value === 'object') ? this.value : { start: '', end: '' };
       this.input.value = (v.start || v.end) ? `${this.fmtOne(v.start)} – ${this.fmtOne(v.end)}` : '';
