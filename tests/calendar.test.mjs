@@ -81,3 +81,18 @@ test('buildYear is cached and stable', () => {
   const b = buildYear(5786);
   assert.equal(a, b);
 });
+
+test('1 Tishrei and 1 Kislev are right in years where some Intl engines are a day off', () => {
+  // Dates from hebcal. Node 18's Intl is wrong from 1 Kislev in each of these years.
+  const known = [
+    [5559, '1798-09-11', '1798-11-09'],
+    [5806, '2045-09-12', '2045-11-10'],
+    [6053, '2292-09-13', '2292-11-11']
+  ];
+  for (const [year, tishri, kislev] of known) {
+    assert.equal(toISO(hebToGreg(year, 'Tishri', 1)), tishri);
+    assert.equal(toISO(hebToGreg(year, 'Kislev', 1)), kislev);
+    const [y, m, d] = kislev.split('-').map(Number);
+    assert.deepEqual(gregToHebParts(new Date(y, m - 1, d)), { year, month: 'Kislev', day: 1 });
+  }
+});

@@ -37,17 +37,18 @@ export type Theme = 'light' | 'dark' | 'auto';
 /** A date encoded as a local "YYYY-MM-DD" ISO string (no timezone). */
 export type ISODate = string;
 
-/** Parts of a Hebrew date. `month` is the Intl identifier, e.g. "Tishri", "Adar I". */
+/** Parts of a Hebrew date. `month` is its identifier, e.g. "Tishri", "Adar I". */
 export interface HebrewParts {
   year: number;
-  /** Intl en-u-ca-hebrew month identifier, e.g. "Nisan", "Adar I", "Adar II". */
+  /** Month identifier: "Tishri", "Heshvan", "Kislev", "Tevet", "Shevat", "Adar" (or
+   * "Adar I" / "Adar II"), "Nisan", "Iyar", "Sivan", "Tamuz", "Av", "Elul". */
   month: string;
   day: number;
 }
 
 /** A Hebrew month descriptor for a specific Hebrew year. */
 export interface HebrewMonth {
-  /** Intl identifier (stable across the year), e.g. "Tishri". */
+  /** Month identifier, e.g. "Tishri". */
   num: string;
   /** Localized long name, e.g. "תשרי". */
   name: string;

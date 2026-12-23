@@ -7,20 +7,13 @@
 // Calendar: Eretz Yisrael custom (single-day Yom Tov; Shmini Atzeret = Simchat
 // Torah on 22 Tishri).
 import {
-  gregToHebParts as intlHebParts,
+  gregToHebParts,
   getMonthsForYear,
   isLeapYear,
   hebMonthName,
   hebToGreg
 } from './hebrew';
 import type { HebrewParts, JewishEvent } from './types';
-
-/** Intl spells this month "Tamuz" (CLDR) on current engines and "Tammuz" on some
- * others; the tables below use one spelling. */
-function gregToHebParts(date: Date): HebrewParts {
-  const p = intlHebParts(date);
-  return p.month === 'Tamuz' ? { ...p, month: 'Tammuz' } : p;
-}
 
 /** Event names are Hebrew whatever the UI locale is. */
 const NAMES_LOCALE = 'he-IL';
@@ -31,7 +24,7 @@ export interface EventsOptions {
   diaspora?: boolean;
 }
 
-// Holidays keyed by Intl Hebrew month id, then Hebrew day-of-month.
+// Holidays keyed by Hebrew month id, then Hebrew day-of-month.
 const HOLIDAYS: Record<string, Record<number, JewishEvent>> = {
   Tishri: {
     1: { name: 'ראש השנה א׳', type: 'yomtov' },
@@ -84,7 +77,7 @@ const HOLIDAYS: Record<string, Record<number, JewishEvent>> = {
   Sivan: {
     6: { name: 'שבועות', type: 'yomtov' }
   },
-  Tammuz: {
+  Tamuz: {
     17: { name: 'י״ז בתמוז', type: 'fast' }
   },
   Av: {
@@ -140,7 +133,7 @@ export function getHoliday(
     // On Shabbat the fast is not observed; revert to Shabbat display.
     if (
       (p.month === 'Tishri' && p.day === 3) ||
-      (p.month === 'Tammuz' && p.day === 17) ||
+      (p.month === 'Tamuz' && p.day === 17) ||
       (p.month === 'Av' && p.day === 9) ||
       ((p.month === 'Adar' || p.month === 'Adar II') && p.day === 13)
     ) {
@@ -154,7 +147,7 @@ export function getHoliday(
         prev.setDate(prev.getDate() - 1);
         if (prev.getDay() === 6) return { name: 'צום גדליה (נדחה)', type: 'fast' };
       }
-      if (p.month === 'Tammuz' && p.day === 18) {
+      if (p.month === 'Tamuz' && p.day === 18) {
         const prev = new Date(date);
         prev.setDate(prev.getDate() - 1);
         if (prev.getDay() === 6) return { name: 'י״ז בתמוז (נדחה)', type: 'fast' };

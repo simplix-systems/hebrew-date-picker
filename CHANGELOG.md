@@ -11,6 +11,8 @@ This project follows [Semantic Versioning](https://semver.org/) and the
   missing in years with a short Kislev.
 - **Joined parashot.** Several years joined (or split) the wrong portions, in both
   the Israel and the Diaspora cycle. Checked against hebcal for 5600–6200.
+- Hebrew dates no longer depend on the browser's `Intl` calendar. Older engines (seen
+  in Node 18) are a day off through whole years, such as 5806 (2045–2046).
 - Stepping a year from **Adar** in a leap year landed in the wrong month. It is now
   Adar ↔ Adar II, and Adar I → Adar.
 - The end calendar of a range could open on the wrong month in timezones west of UTC.

@@ -30,7 +30,7 @@ Dual calendar · Holidays · Parashat HaShavua · Range selection · Keyboard sh
 ## Features
 
 - **Two calendars in one** — switch between a Hebrew (`עברי`) and Gregorian (`לועזי`) view with a tab.
-- **Real Hebrew calendar** — gematria years and days (`תשפ״ו`, `ט״ו`), leap years (`אדר א׳`/`אדר ב׳`), built on the platform `Intl` engine, so there are **no runtime dependencies** and no data tables to keep up to date.
+- **Real Hebrew calendar** — gematria years and days (`תשפ״ו`, `ט״ו`), leap years (`אדר א׳`/`אדר ב׳`), computed with the calendar's fixed arithmetic, so every browser gives the same date, with **no runtime dependencies** and no data tables to keep up to date.
 - **Range mode** — two months side by side; choose a start in one and an end in the other.
 - **Month-only mode** — for "choose a month" flows, hide the day grid entirely.
 - **Year-only mode** — for "choose a year" flows, show just the year grid.
@@ -364,7 +364,7 @@ getParasha(new Date('2026-06-13'));    // weekly portion for that Shabbat (or nu
 
 ## A note on accuracy
 
-The Hebrew calendar is computed from the platform `Intl` Hebrew calendar, so conversions match the host environment's Unicode data. Holiday and Parashat logic defaults to the **Eretz Yisrael** custom (single-day Yom Tov; Shmini Atzeret = Simchat Torah on 22 Tishri). Set `diaspora: true` for the two-day Yom Tov / Diaspora parashot cycle. The package ships with a test suite (`npm test`) that verifies round-trip conversions, leap-year handling, and the joined parashot of 5780–5830 against [hebcal](https://www.hebcal.com/), in both customs.
+The Hebrew date is computed with the calendar's fixed arithmetic, so it doesn't depend on the browser. (Some older `Intl` engines are a day off through whole years, such as 5806.) `Intl` is only used for month names. Holiday and Parashat logic defaults to the **Eretz Yisrael** custom (single-day Yom Tov; Shmini Atzeret = Simchat Torah on 22 Tishri). Set `diaspora: true` for the two-day Yom Tov / Diaspora parashot cycle. The package ships with a test suite (`npm test`) that verifies round-trip conversions, leap-year handling, and the joined parashot of 5780–5830 against [hebcal](https://www.hebcal.com/), in both customs.
 
 ## License
 
