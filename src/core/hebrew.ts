@@ -1,21 +1,19 @@
-// hebrew.ts - Hebrew calendar engine built on the platform Intl APIs.
+// hebrew.ts - Hebrew calendar engine. Zero runtime dependencies.
 //
-// Uses Intl.DateTimeFormat('…-u-ca-hebrew', …) which is available in all
-// modern browsers and Node 14+. Zero runtime dependencies.
+// The dates come from the fixed arithmetic of the Hebrew calendar, not from
+// Intl: some engines get a year wrong (ICU 74, in Node 18, is a day off through 5806),
+// so the answer would depend on the browser. Intl only supplies month names.
 import type { HebrewMonth, HebrewParts } from './types';
 import { getGlobalConfig } from './config';
 
-const fmtNum = new Intl.DateTimeFormat('en-u-ca-hebrew', {
-  day: 'numeric',
-  month: 'numeric',
-  year: 'numeric'
-});
-
-function hebMonthFmt(): Intl.DateTimeFormat {
-  return new Intl.DateTimeFormat(getGlobalConfig().locale + '-u-ca-hebrew', {
+const monthFmtCache: Record<string, Intl.DateTimeFormat> = {};
+function hebMonthFmt(locale: string): Intl.DateTimeFormat {
+  return (monthFmtCache[locale] ??= new Intl.DateTimeFormat(locale + '-u-ca-hebrew', {
     month: 'long'
-  });
+  }));
 }
+
+const monthNameCache: Record<string, string> = {};
 
 // ===== Gematria =====
 const G_HUNDREDS = ['', 'ק', 'ר', 'ש', 'ת', 'תק', 'תר', 'תש', 'תת', 'תתק'];
@@ -81,85 +79,117 @@ export function hebDayGematria(d: number): string {
   return G_TENS[t] + '״' + G_ONES[o];
 }
 
-function toInt(v: string): number {
-  const m = String(v).match(/-?\d+/);
-  return m ? parseInt(m[0], 10) : NaN;
+// ===== Calendar arithmetic =====
+// Days are counted from 1970-01-01, by the calendar date alone, so the time of
+// day and Daylight Saving Time never matter.
+const DAY_MS = 864e5;
+const EPOCH_DAY = -2092590; // 1 Tishrei, year 1
+
+function dayNumber(date: Date): number {
+  // setUTCFullYear(): Date.UTC() would read the years 0-99 as 1900-1999.
+  return new Date(0).setUTCFullYear(date.getFullYear(), date.getMonth(), date.getDate()) / DAY_MS;
 }
 
-/** Gregorian Date → Hebrew parts (year, Intl month id, day). */
+/** Local noon of a day number (noon exists on every day, in every timezone). */
+function dateOfDay(day: number): Date {
+  const utc = new Date(day * DAY_MS);
+  const d = new Date(2000, 0, 1, 12);
+  d.setFullYear(utc.getUTCFullYear(), utc.getUTCMonth(), utc.getUTCDate());
+  return d;
+}
+
+/** Days from the epoch to the molad of Tishrei, moved off Sunday, Wednesday and
+ * Friday, and to the next day when the molad is at noon or later. */
+function moladDay(hebYear: number): number {
+  const months = Math.floor((235 * hebYear - 234) / 19);
+  const day = 29 * months + Math.floor((12084 + 13753 * months) / 25920);
+  const weekday = (((day + 1) % 7) + 7) % 7; // 0 = Sunday
+  return weekday === 0 || weekday === 3 || weekday === 5 ? day + 1 : day;
+}
+
+/** Day number of 1 Tishrei. The last two postponements keep every year at a
+ * legal length (353-355 or 383-385 days). */
+function newYearDay(hebYear: number): number {
+  const day = moladDay(hebYear);
+  if (moladDay(hebYear + 1) - day === 356) return EPOCH_DAY + day + 2;
+  if (day - moladDay(hebYear - 1) === 382) return EPOCH_DAY + day + 1;
+  return EPOCH_DAY + day;
+}
+
+/** Gregorian Date → Hebrew parts (year, month id, day). */
 export function gregToHebParts(date: Date): HebrewParts {
-  const parts = fmtNum.formatToParts(date);
-  return {
-    year: toInt(parts.find((p) => p.type === 'year')!.value),
-    month: parts.find((p) => p.type === 'month')!.value,
-    day: toInt(parts.find((p) => p.type === 'day')!.value)
-  };
+  const day = dayNumber(date);
+  let year = Math.floor((day - EPOCH_DAY) / 365.2468) + 1;
+  while (newYearDay(year) > day) year--;
+  while (newYearDay(year + 1) <= day) year++;
+  let left = day - newYearDay(year);
+  const { months } = yearStructure(year);
+  let i = 0;
+  while (left >= months[i].days) left -= months[i++].days;
+  return { year, month: months[i].num, day: left + 1 };
 }
 
 /** Localized long month name for a Gregorian Date, e.g. "ניסן".
  * Normalizes the double-vav spelling to a single vav (חשוון→חשון, סיוון→סיון). */
-export function hebMonthName(date: Date): string {
-  return hebMonthFmt().format(date).replace(/וון/g, 'ון');
+export function hebMonthName(date: Date, locale: string = getGlobalConfig().locale): string {
+  const { month } = gregToHebParts(date);
+  // Named from the middle of the same month in a year every engine agrees on.
+  const year = month === 'Adar' ? 5785 : 5784;
+  return (monthNameCache[`${month}|${locale}`] ??= hebMonthFmt(locale)
+    .format(hebToGreg(year, month, 15)!)
+    .replace(/וון/g, 'ון'));
 }
 
 /** Full Hebrew label, e.g. "ט״ו ניסן תשפ״ו". */
-export function hebFullString(date: Date): string {
+export function hebFullString(date: Date, locale?: string): string {
   const p = gregToHebParts(date);
-  return `${hebDayGematria(p.day)} ${hebMonthName(date)} ${hebYearGematria(p.year)}`;
+  return `${hebDayGematria(p.day)} ${hebMonthName(date, locale)} ${hebYearGematria(p.year)}`;
 }
 
-// ===== Year structure (cached per Hebrew year) =====
-const yearCache: Record<number, { months: HebrewMonth[]; leap: boolean }> = {};
-
-/** Build (and cache) the month list for a Hebrew year. */
-export function buildYear(hebYear: number): {
+// ===== Year structure (cached per Hebrew year; month names per locale) =====
+interface HebrewYear {
   months: HebrewMonth[];
   leap: boolean;
-} {
-  if (yearCache[hebYear]) return yearCache[hebYear];
-  const baseGreg = hebYear - 3761;
-  // Iterate at local noon and step with setDate() so Daylight-Saving-Time
-  // transitions can never skip or double a calendar day (a ±1h shift around
-  // midnight would otherwise corrupt month lengths). See tests/timezone.
-  // NOTE: use setFullYear() so years 0–99 CE are NOT remapped to 1900–1999 by
-  // the Date(year, …) two-digit-year rule (that broke Hebrew years 3761–3860).
-  const from = new Date(baseGreg, 7, 1, 12); // Aug 1, 12:00
-  from.setFullYear(baseGreg);
-  const to = new Date(baseGreg + 1, 10, 30, 12); // Nov 30 of next year, 12:00
-  to.setFullYear(baseGreg + 1);
+}
+const yearCache: Record<number, HebrewYear> = {};
+const namedCache: Record<string, HebrewYear> = {};
 
-  const months: HebrewMonth[] = [];
-  let cur: HebrewMonth | null = null;
-  for (
-    const d = new Date(from);
-    d.getTime() <= to.getTime();
-    d.setDate(d.getDate() + 1)
-  ) {
-    const p = gregToHebParts(d);
-    if (p.year !== hebYear) {
-      if (cur) {
-        months.push(cur);
-        cur = null;
-      }
-      if (months.length > 0) break;
-      continue;
-    }
-    if (!cur || cur.num !== p.month) {
-      if (cur) months.push(cur);
-      cur = {
-        num: p.month,
-        name: hebMonthName(d),
-        firstGreg: new Date(d),
-        days: 1
-      };
-    } else {
-      cur.days++;
-    }
-  }
-  if (cur && !months.includes(cur)) months.push(cur);
-  const info = { months, leap: months.length === 13 };
-  yearCache[hebYear] = info;
-  return info;
+/** The month list for a Hebrew year, with month names in `locale` (default: the
+ * global config's). */
+export function buildYear(hebYear: number, locale: string = getGlobalConfig().locale): HebrewYear {
+  return (namedCache[`${hebYear}|${locale}`] ??= {
+    leap: yearStructure(hebYear).leap,
+    months: yearStructure(hebYear).months.map((m) => ({ ...m, name: hebMonthName(m.firstGreg, locale) }))
+  });
+}
+
+/** The locale-independent structure of a Hebrew year. */
+function yearStructure(hebYear: number): HebrewYear {
+  if (yearCache[hebYear]) return yearCache[hebYear];
+  let day = newYearDay(hebYear);
+  const length = newYearDay(hebYear + 1) - day;
+  const leap = length > 355;
+  const lengths: [string, number][] = [
+    ['Tishri', 30],
+    ['Heshvan', length % 10 === 5 ? 30 : 29],
+    ['Kislev', length % 10 === 3 ? 29 : 30],
+    ['Tevet', 29],
+    ['Shevat', 30],
+    ...((leap ? [['Adar I', 30], ['Adar II', 29]] : [['Adar', 29]]) as [string, number][]),
+    ['Nisan', 30],
+    ['Iyar', 29],
+    ['Sivan', 30],
+    ['Tamuz', 29],
+    ['Av', 30],
+    ['Elul', 29]
+  ];
+  const months = lengths.map(([num, days]) => {
+    // The name is localized on the way out — see getMonthsForYear()
+    const month: HebrewMonth = { num, name: '', firstGreg: dateOfDay(day), days };
+    day += days;
+    return month;
+  });
+  return (yearCache[hebYear] = { months, leap });
 }
 
 /** Hebrew (year, monthId, day) → Gregorian Date. Returns null for unknown month. */
@@ -168,8 +198,7 @@ export function hebToGreg(
   monthNum: string,
   day: number
 ): Date | null {
-  const info = buildYear(hebYear);
-  const m = info.months.find((mm) => mm.num === monthNum);
+  const m = yearStructure(hebYear).months.find((mm) => mm.num === monthNum);
   if (!m) return null;
   const clamped = Math.max(1, Math.min(m.days, day));
   const d = new Date(m.firstGreg);
@@ -177,16 +206,27 @@ export function hebToGreg(
   return d;
 }
 
-export function getMonthsForYear(hebYear: number): HebrewMonth[] {
-  return buildYear(hebYear).months;
+export function getMonthsForYear(hebYear: number, locale?: string): HebrewMonth[] {
+  return buildYear(hebYear, locale).months;
 }
 
 export function isLeapYear(hebYear: number): boolean {
-  return buildYear(hebYear).leap;
+  return yearStructure(hebYear).leap;
+}
+
+/** The same month in another Hebrew year. Across a leap/common boundary the real
+ * Adar (where Purim falls) is kept: Adar ↔ Adar II, and Adar I → Adar. */
+export function sameHebMonthInYear(hebYear: number, monthNum: string): HebrewMonth {
+  const months = yearStructure(hebYear).months;
+  return (
+    months.find((m) => m.num === monthNum) ??
+    months.find((m) => m.num === (monthNum === 'Adar' ? 'Adar II' : 'Adar')) ??
+    months[0]
+  );
 }
 
 /** Month+year header in gematria, e.g. "תשרי תשפ״ו". */
-export function hebMonthYearLabel(date: Date): string {
+export function hebMonthYearLabel(date: Date, locale?: string): string {
   const p = gregToHebParts(date);
-  return `${hebMonthName(date)} ${hebYearGematria(p.year)}`;
+  return `${hebMonthName(date, locale)} ${hebYearGematria(p.year)}`;
 }

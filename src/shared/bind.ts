@@ -1,62 +1,44 @@
-// shared/bind.ts - Shared glue used by all framework wrappers.
-// Keeps each wrapper paper-thin: build options from props, format display text.
-import { DatePicker } from '../core/picker';
-import { parseISO, hebFullString } from '../core/index';
-import { getGlobalConfig } from '../core/config';
-import type { PickerOptions, PickerResult, ISODate } from '../core/types';
+// shared/bind.ts - What every framework wrapper has in common: the lists of options
+// that pass straight through to the core. A new core option is added HERE (and
+// declared as a prop / input in each wrapper).
+import type { DateInputOptions } from '../core/date-input';
+import type { ISOValue, LiveOptions, PickerOptions } from '../core/types';
 
-export type WrapperValue = ISODate | { start: ISODate; end: ISODate } | null;
+export { resultValue } from '../core/value';
 
-export interface WrapperProps extends Omit<PickerOptions, 'value' | 'onSelect' | 'onClose'> {
-  value?: WrapperValue;
-}
+/** The value a wrapper reports. (It also takes `Date` objects: `PickerValue`.) */
+export type WrapperValue = ISOValue;
 
-/** Resolve the calendar used for the input display text. */
-export function resolveDisplayCalendar(
-  props: WrapperProps
-): 'gregorian' | 'hebrew' {
-  return props.displayCalendar ?? getGlobalConfig().displayCalendar;
-}
+/** Options whose change rebuilds the picker. All of them are plain data. */
+export const OPTION_KEYS = [
+  'calendar', 'mode', 'precision', 'min', 'max',
+  'highlightShabbat', 'highlightHolidays', 'showParasha', 'showTooltips', 'outsideDays', 'diaspora',
+  'displayCalendar', 'openOnInputClick', 'iconOnly', 'allowInput',
+  'time', 'seconds', 'timeFormat', 'timeStyle',
+  'lang', 'locale', 'rounded', 'headerBorder', 'primaryColor', 'theme', 'size', 'compact',
+  'closeOnSelect', 'rangeBehavior', 'emitPartial', 'singleDayRange', 'labels'
+] as const satisfies ReadonlyArray<keyof PickerOptions>;
 
-export function buildOptions(
-  props: WrapperProps,
-  onSelect: (r: PickerResult) => void
-): PickerOptions {
-  return { ...props, value: props.value ?? null, onSelect };
-}
+/** Options that change in place (`update()`), so an open calendar and typed text
+ * survive — and so do the ones that hold functions, which can't be compared. */
+export const LIVE_KEYS = [
+  'disabled', 'readonly', 'presets', 'disabledDates', 'isDateDisabled', 'appendTo', 'zIndex',
+  'placeholder', 'name', 'id', 'autocomplete', 'required', 'inputAttrs'
+] as const satisfies ReadonlyArray<keyof LiveOptions>;
 
-/** Human-readable text for an input field, in the active calendar system. */
-export function formatDisplay(
-  value: WrapperValue,
-  calendar: 'gregorian' | 'hebrew' = getGlobalConfig().calendar,
-  mode: 'single' | 'range' = 'single'
-): string {
-  const fmtOne = (iso: ISODate): string => {
-    if (!iso) return '';
-    const d = parseISO(iso);
-    if (!d) return '';
-    if (calendar === 'hebrew') return hebFullString(d);
-    return d.toLocaleDateString(getGlobalConfig().locale);
-  };
-  if (mode === 'range' && value && typeof value === 'object') {
-    const s = fmtOne(value.start);
-    const e = fmtOne(value.end);
-    if (!s && !e) return '';
-    return `${s} – ${e}`;
-  }
-  return fmtOne(typeof value === 'string' ? value : '');
-}
+export type WrapperOptions = Pick<PickerOptions, (typeof OPTION_KEYS)[number]> & LiveOptions;
 
-/** Mount an inline picker. Returns a disposer. */
-export function mountInline(
-  host: HTMLElement,
-  options: PickerOptions
-): { picker: DatePicker; destroy: () => void } {
-  const picker = new DatePicker({ ...options, inline: true }).mount(host);
-  return { picker, destroy: () => picker.destroy() };
-}
+const pick = <K extends keyof DateInputOptions>(props: Pick<DateInputOptions, K>, keys: readonly K[]) =>
+  Object.fromEntries(keys.map((k) => [k, props[k]])) as Pick<DateInputOptions, K>;
 
-/** Open a popup picker anchored to an element. Returns the instance. */
-export function openPopup(anchor: HTMLElement, options: PickerOptions): DatePicker {
-  return new DatePicker({ ...options, inline: false }).open(anchor);
+/** The options of a wrapper's props that need a rebuild. */
+export const pickOptions = (props: WrapperOptions) => pick(props, OPTION_KEYS);
+
+/** The options of a wrapper's props that change in place. */
+export const pickLive = (props: WrapperOptions): LiveOptions => pick(props, LIVE_KEYS);
+
+/** The `aria-*` attributes among a component's attributes: they describe the field,
+ * so they belong on the input and not on the element around it. */
+export function ariaAttrs(attrs: object): LiveOptions['inputAttrs'] {
+  return Object.fromEntries(Object.entries(attrs).filter(([k]) => k.startsWith('aria-')));
 }

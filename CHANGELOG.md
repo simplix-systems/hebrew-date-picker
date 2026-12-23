@@ -4,7 +4,110 @@ All notable changes to **hebrew-datepicker** are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and the
 [Keep a Changelog](https://keepachangelog.com/) format.
 
-## Unreleased
+## [1.14.0] — 2026-12-23
+
+### Changed — check these when upgrading
+- **A range is reported once, when it is complete.** The first click used to report
+  `{ start, end: '' }`. `emitPartial: true` brings that back, and the new
+  range-start event gives the first day. A range left half-picked is dropped, and
+  OK is off until the second day is picked.
+- **Clearing gives `null`** in every wrapper, as the README always said, instead of
+  `''` or `{ start: '', end: '' }`. The core's `onSelect(result)` is unchanged.
+- Vue: `id` and `aria-*` go to the input instead of the element around it.
+- `Tab` into a field shows the calendar but keeps the focus on the field.
+- Global `labels` apply only to pickers in the global language.
+
+### Fixed — wrong dates
+- **17 Tammuz** was never marked, and the **last day of Chanukah** (3 Tevet) was
+  missing in years with a short Kislev.
+- **Joined parashot.** Several years joined (or split) the wrong portions, in both
+  the Israel and the Diaspora cycle. Checked against hebcal for 5600–6200.
+- Hebrew dates no longer depend on the browser's `Intl` calendar. Older engines (seen
+  in Node 18) are a day off through whole years, such as 5806 (2045–2046).
+- Stepping a year from **Adar** in a leap year landed in the wrong month. It is now
+  Adar ↔ Adar II, and Adar I → Adar.
+- The end calendar of a range could open on the wrong month: in timezones west of
+  UTC, and on the Hebrew calendar when a month was skipped or shown twice.
+- Values with a timezone (`…Z`, `+03:00`) are shown in local time instead of a day off.
+
+### Fixed — packaging
+- **Angular:** importing the component threw an error. It is now built with
+  Angular's own compiler (partial Ivy), as Angular libraries must be.
+- **Svelte:** the entry was missing from the published package.
+- **Web Component:** bundlers removed the bare `import '…/webcomponent'`, and
+  importing it on a server crashed.
+- `setGlobalConfig()` from the main entry did not reach the framework wrappers. It
+  also changed the object it was given, and `resetGlobalConfig()` turned
+  `outsideDays` off.
+
+### Fixed — the field
+- Typing: changing the day of `10/06/2026` scrambled the month; the slashes could
+  not be deleted; an emptied field came back; a typed date dropped the time and
+  ignored `min` / `max`.
+- Pasting one date into a range field replaced the whole range.
+- A Hebrew or range field could be edited with Backspace, leaving text that didn't
+  match the value.
+- Keyboard: `Tab` got stuck between the field and its popup, `Esc` opened it again,
+  and tabbing across two fields left two popups open.
+- With `openOnInputClick: false` the calendar icon didn't open anything.
+- `onClose` given to `DateInput` was ignored.
+
+### Fixed — the calendar
+- `OK` after moving with the arrow keys picked the old day; the keyboard, “Today” and
+  the presets ignored `min` / `max`; PageUp / PageDown did nothing in some views.
+- With no value, today looked selected. Clear left the marks on an inline calendar.
+- `onClose` was called on opening; finishing a range reported it twice, and so did OK
+  after a click; quick open / close leaked listeners.
+- Closing after moving with the arrow keys kept the unconfirmed day for next time.
+- A changed function in `presets` was ignored when the labels stayed the same.
+- Inside a modal `<dialog>` the popup was behind the dialog and couldn't be clicked.
+- React: an inline `onChange` closed the popup in the middle of a range. Vue: a
+  click in the end calendar moved both calendars.
+- English: Hebrew month names, tooltips and arrow keys were still right-to-left, and
+  `setLang()` didn't update everything. The Gregorian preview spells the month out.
+
+### Fixed — layout
+- A range popup was cut off on narrow or short screens. The calendars now stack,
+  and when the popup doesn't fit, its middle scrolls and the buttons stay visible.
+  A popup that opens upward never loses its top.
+- A long `presets` list stretched the popup. It now scrolls beside the calendars.
+- A month that spans two years named only the second one (“December – January 2027”).
+- In RTL pages the popup lines up with the right edge of the field.
+- A popup above the field covered it in months with six rows.
+- Long month names ran out of their buttons, more so with a large site font.
+- A range endpoint on a Shabbat or holiday was hard to read, and so was the text on a
+  light accent color written as `oklch()` / `color-mix()`.
+- `size="sm"` with `compact` was taller than without it.
+
+### Added
+- **`rangeBehavior: 'restart'`** — a click on a complete range starts a new one, and
+  the next click completes it. The default, `'adjust'`, moves one end as before.
+- **`singleDayRange`** — closing after one click takes that day as both ends.
+- **`disabledDates`** and **`isDateDisabled(iso)`** — block days, for clicks, keyboard,
+  typing, pasting, “Today” and presets alike.
+- **`readonly`**, and the field's own attributes: **`name`**, **`id`**, **`required`**,
+  **`autocomplete`** (default `off`) and **`inputAttrs`**.
+- **`zIndex`** (also global, or `--hdp-z-index`), and **`appendTo`** in every wrapper,
+  as an element or a selector.
+- Events for range start, clear, open and close, in every wrapper.
+- `Date` objects are accepted as values, by their local day.
+- `update()` changes options without closing an open popup.
+- Accessibility: the popup is a named dialog, and the field says whether it is open.
+- **`disabled`**, in every wrapper, changeable at runtime. Angular's
+  `FormControl.disable()` works too.
+- **`lang: 'auto'`** follows the page's `lang` attribute, also when it changes. The
+  default stays Hebrew.
+- A **`locale`** option, a reason for `onClose`, and a typed time
+  (`DD/MM/YYYY HH:mm`).
+- The wrappers accept `lang`, `locale`, `rounded`, `headerBorder` and `outsideDays`.
+- Web Component: input mode, `disabled`, `placeholder`, `display-calendar`,
+  `open-on-input-click`, and a range as a JSON `value`.
+- `DateInput.attach()` drives a field that is already in the page. Also exported:
+  `formatValue`, `splitDateTime`, `sameHebMonthInYear`, `resolveLang`, `resolveLocale`.
+
+## [1.13.0] — 2026-08-26
+
+Includes everything since 1.11.0 (versions 1.11.1 – 1.13.0).
 
 ### Added
 - **`iconOnly` option (input layer)** — render just a calendar-icon button

@@ -11,6 +11,6 @@
     "outDir": "lib-cjs",
     "rootDir": "src"
   },
-  "include": ["src/core"],
-  "exclude": ["node_modules", "dist", "tests", "src/vue", "src/react", "src/angular", "src/svelte", "src/shared"]
+  "include": ["src/core", "src/shared", "src/react", "src/vue", "src/webcomponent"],
+  "exclude": ["node_modules", "dist", "tests", "src/angular", "src/svelte"]
 }

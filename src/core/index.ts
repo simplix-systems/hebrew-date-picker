@@ -1,7 +1,8 @@
 // hebrew-datepicker — framework-agnostic core entry point.
 export { DatePicker } from './picker';
-export { DateInput } from './date-input';
-export type { DateInputOptions } from './date-input';
+export { DateInput, formatValue } from './date-input';
+export type { DateInputOptions, DateInputElements, FormatOptions } from './date-input';
+export { resultValue } from './value';
 export { CalendarView } from './calendar-view';
 export {
   setGlobalConfig,
@@ -9,7 +10,9 @@ export {
   resetGlobalConfig,
   DEFAULT_LABELS,
   DEFAULT_LABELS_EN,
-  langPreset
+  langPreset,
+  resolveLang,
+  resolveLocale
 } from './config';
 
 // Calendar engine (handy for building custom UIs)
@@ -19,6 +22,7 @@ export {
   getMonthsForYear,
   buildYear,
   isLeapYear,
+  sameHebMonthInYear,
   hebDayGematria,
   hebYearGematria,
   hebYearGematriaFull,
@@ -39,6 +43,7 @@ export {
   toISO,
   gregMonthNames,
   compareISO,
+  splitDateTime,
   MIN_DATE,
   MIN_ISO
 } from './dates';
@@ -48,11 +53,16 @@ export type {
   SelectionMode,
   Precision,
   Lang,
+  LangOption,
   Theme,
   TimeFormat,
   TimeStyle,
   PickerSize,
   ISODate,
+  DateValue,
+  PickerValue,
+  ISOValue,
+  RangeBehavior,
   HebrewParts,
   HebrewMonth,
   JewishEvent,
@@ -63,5 +73,8 @@ export type {
   RangePreset,
   PickerLabels,
   PickerOptions,
+  FieldOptions,
+  LiveOptions,
+  CloseReason,
   GlobalConfig
 } from './types';

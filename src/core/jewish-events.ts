@@ -8,11 +8,15 @@
 // Torah on 22 Tishri).
 import {
   gregToHebParts,
-  buildYear,
+  getMonthsForYear,
+  isLeapYear,
   hebMonthName,
   hebToGreg
 } from './hebrew';
-import type { JewishEvent } from './types';
+import type { HebrewParts, JewishEvent } from './types';
+
+/** Event names are Hebrew whatever the UI locale is. */
+const NAMES_LOCALE = 'he-IL';
 
 /** Options affecting which events are returned. */
 export interface EventsOptions {
@@ -20,7 +24,7 @@ export interface EventsOptions {
   diaspora?: boolean;
 }
 
-// Holidays keyed by Intl Hebrew month id, then Hebrew day-of-month.
+// Holidays keyed by Hebrew month id, then Hebrew day-of-month.
 const HOLIDAYS: Record<string, Record<number, JewishEvent>> = {
   Tishri: {
     1: { name: 'ראש השנה א׳', type: 'yomtov' },
@@ -36,18 +40,7 @@ const HOLIDAYS: Record<string, Record<number, JewishEvent>> = {
     21: { name: 'הושענא רבה', type: 'cholhamoed' },
     22: { name: 'שמיני עצרת / שמחת תורה', type: 'yomtov' }
   },
-  Kislev: {
-    25: { name: 'חנוכה א׳', type: 'chanukah' },
-    26: { name: 'חנוכה ב׳', type: 'chanukah' },
-    27: { name: 'חנוכה ג׳', type: 'chanukah' },
-    28: { name: 'חנוכה ד׳', type: 'chanukah' },
-    29: { name: 'חנוכה ה׳', type: 'chanukah' },
-    30: { name: 'חנוכה ו׳', type: 'chanukah' }
-  },
   Tevet: {
-    1: { name: 'חנוכה', type: 'chanukah' },
-    2: { name: 'חנוכה', type: 'chanukah' },
-    3: { name: 'חנוכה', type: 'chanukah' },
     10: { name: 'עשרה בטבת', type: 'fast' }
   },
   Shevat: {
@@ -84,7 +77,7 @@ const HOLIDAYS: Record<string, Record<number, JewishEvent>> = {
   Sivan: {
     6: { name: 'שבועות', type: 'yomtov' }
   },
-  Tammuz: {
+  Tamuz: {
     17: { name: 'י״ז בתמוז', type: 'fast' }
   },
   Av: {
@@ -111,6 +104,18 @@ const HOLIDAYS_DIASPORA: Record<string, Record<number, JewishEvent>> = {
   }
 };
 
+const CHANUKAH_DAYS = ['א׳', 'ב׳', 'ג׳', 'ד׳', 'ה׳', 'ו׳', 'ז׳', 'ח׳'];
+
+/** Chanukah: eight days from 25 Kislev. Kislev has 29 or 30 days, so the last
+ * day is 2 or 3 Tevet depending on the year. */
+function getChanukah(p: HebrewParts): JewishEvent | null {
+  if (p.month !== 'Kislev' && p.month !== 'Tevet') return null;
+  let day = p.day;
+  if (p.month === 'Tevet') day += getMonthsForYear(p.year).find((m) => m.num === 'Kislev')!.days;
+  const nth = CHANUKAH_DAYS[day - 25];
+  return nth ? { name: `חנוכה ${nth}`, type: 'chanukah' } : null;
+}
+
 /** Holiday for a Gregorian date (with fast-day postponement rules), or null. */
 export function getHoliday(
   date: Date,
@@ -118,7 +123,7 @@ export function getHoliday(
 ): JewishEvent | null {
   const p = gregToHebParts(date);
   const monthHolidays = HOLIDAYS[p.month];
-  let holiday: JewishEvent | null = (monthHolidays && monthHolidays[p.day]) || null;
+  let holiday: JewishEvent | null = (monthHolidays && monthHolidays[p.day]) || getChanukah(p);
   if (opts.diaspora) {
     const d = HOLIDAYS_DIASPORA[p.month];
     if (d && d[p.day]) holiday = d[p.day];
@@ -128,7 +133,7 @@ export function getHoliday(
     // On Shabbat the fast is not observed; revert to Shabbat display.
     if (
       (p.month === 'Tishri' && p.day === 3) ||
-      (p.month === 'Tammuz' && p.day === 17) ||
+      (p.month === 'Tamuz' && p.day === 17) ||
       (p.month === 'Av' && p.day === 9) ||
       ((p.month === 'Adar' || p.month === 'Adar II') && p.day === 13)
     ) {
@@ -142,7 +147,7 @@ export function getHoliday(
         prev.setDate(prev.getDate() - 1);
         if (prev.getDay() === 6) return { name: 'צום גדליה (נדחה)', type: 'fast' };
       }
-      if (p.month === 'Tammuz' && p.day === 18) {
+      if (p.month === 'Tamuz' && p.day === 18) {
         const prev = new Date(date);
         prev.setDate(prev.getDate() - 1);
         if (prev.getDay() === 6) return { name: 'י״ז בתמוז (נדחה)', type: 'fast' };
@@ -170,14 +175,14 @@ export function getRoshChodesh(date: Date): JewishEvent | null {
   const p = gregToHebParts(date);
   if (p.day === 1) {
     if (p.month === 'Tishri') return null; // Rosh Hashanah, not "Rosh Chodesh"
-    return { name: 'ראש חודש ' + hebMonthName(date), type: 'roshchodesh' };
+    return { name: 'ראש חודש ' + hebMonthName(date, NAMES_LOCALE), type: 'roshchodesh' };
   }
   if (p.day === 30) {
     const next = new Date(date);
     next.setDate(next.getDate() + 1);
     const np = gregToHebParts(next);
     if (np.day === 1 && np.month !== 'Tishri') {
-      return { name: 'ראש חודש ' + hebMonthName(next), type: 'roshchodesh' };
+      return { name: 'ראש חודש ' + hebMonthName(next, NAMES_LOCALE), type: 'roshchodesh' };
     }
   }
   return null;
@@ -193,11 +198,6 @@ const PARASHOT: (string | null)[] = [
   'ואתחנן', 'עקב', 'ראה', 'שופטים', 'כי תצא', 'כי תבוא', 'נצבים', 'וילך',
   'האזינו', 'וזאת הברכה'
 ];
-
-// Combinable parasha pairs by first-parasha number, grouped by the segment of
-// the year they live in (between the immovable festival anchors).
-const SEG2_PAIRS = [42, 39]; // Matot-Masei (combines first), then Chukat-Balak
-const SEG3_PAIRS = [51]; // Nitzavim-Vayelech
 
 function pad2(n: number): string {
   return String(n).padStart(2, '0');
@@ -236,16 +236,25 @@ function festivalShabbatLabel(date: Date, diaspora: boolean): string | null {
 
 const yearParashaCache: Record<string, Record<string, string>> = {};
 
+/** One stretch of the reading year: it ends with parasha `last`, read on the
+ * last ordinary Shabbat before `before`. When it has fewer Shabbatot than
+ * parashot, `pairs` are joined in this order until it fits. */
+interface Segment {
+  before: Date;
+  last: number;
+  pairs: number[];
+}
+
 // Build the weekly-parasha schedule for a Torah-reading year (Bereishit after
 // Simchat Torah of `hebYear` through Simchat Torah of `hebYear`+1).
 //
-// Method: festival-anchored segment counting. Three immovable anchors pin the
-// schedule — Bamidbar (the Shabbat before Shavuot), Devarim (the Shabbat before
-// Tisha B'Av) and the run-up to Rosh Hashanah. Within each segment the number
-// of combined pairs is forced by counting the available (non-festival)
-// Shabbatot, which automatically yields the correct leap-year behaviour and the
-// Israel/Diaspora divergence. V'Zot HaBracha (54) is read only on Simchat Torah
-// and never appears on a Shabbat, so the weekly cycle covers parashot 1..53.
+// Method: festival-anchored segments. In every year the portion before Pesach is
+// fixed (Tzav; in a leap year Metzora or Acharei Mot), and so is Devarim before
+// Tisha B'Av. Counting the ordinary Shabbatot between anchors forces how many
+// pairs are joined in each stretch — so a common year whose Pesach is late reads
+// Vayakhel and Pekudei apart (5785), and Israel splits Behar-Bechukotai when 22
+// Nisan is an ordinary Shabbat there. V'Zot HaBracha (54) is read only on Simchat
+// Torah and never on a Shabbat, so the weekly cycle covers parashot 1..53.
 function buildYearParashot(
   hebYear: number,
   diaspora: boolean
@@ -253,92 +262,62 @@ function buildYearParashot(
   const cacheKey = `${hebYear}:${diaspora ? 'd' : 'i'}`;
   if (yearParashaCache[cacheKey]) return yearParashaCache[cacheKey];
 
-  const info = buildYear(hebYear);
-  const tishri = info.months.find((m) => m.num === 'Tishri');
-  if (!tishri) return {};
-
+  const on = (year: number, month: string, day: number): Date => hebToGreg(year, month, day)!;
   // Simchat Torah is 22 Tishri in Israel, 23 in the Diaspora. Bereishit is the
   // first Shabbat strictly after it.
-  const stOffset = diaspora ? 23 : 22;
-  const d23 = new Date(tishri.firstGreg);
-  d23.setDate(d23.getDate() + stOffset);
-  const firstShabbat = new Date(d23);
-  while (firstShabbat.getDay() !== 6) firstShabbat.setDate(firstShabbat.getDate() + 1);
-
-  const nextInfo = buildYear(hebYear + 1);
-  const nextTishri = nextInfo.months.find((m) => m.num === 'Tishri')!;
-  const endDate = new Date(nextTishri.firstGreg);
-  endDate.setDate(endDate.getDate() + (stOffset - 1)); // Simchat Torah next year
-
-  const all: Date[] = [];
-  const cur = new Date(firstShabbat);
-  while (cur <= endDate) {
-    all.push(new Date(cur));
-    cur.setDate(cur.getDate() + 7);
-  }
+  const simchatTorah = diaspora ? 23 : 22;
+  const endDate = on(hebYear + 1, 'Tishri', simchatTorah);
 
   const result: Record<string, string> = {};
-  // Festival Shabbatot: label them and remove from the parasha-bearing list.
-  const R: Date[] = [];
-  for (const s of all) {
-    const fest = festivalShabbatLabel(s, diaspora);
-    if (fest) result[toISOlocal(s)] = fest;
-    else R.push(s);
+  // Festival Shabbatot are labeled and consume no parasha; the rest carry one.
+  const shabbatot: Date[] = [];
+  const cur = on(hebYear, 'Tishri', simchatTorah);
+  cur.setDate(cur.getDate() + 1);
+  while (cur.getDay() !== 6) cur.setDate(cur.getDate() + 1);
+  for (; cur <= endDate; cur.setDate(cur.getDate() + 7)) {
+    const fest = festivalShabbatLabel(cur, diaspora);
+    if (fest) result[toISOlocal(cur)] = fest;
+    else shabbatot.push(new Date(cur));
   }
 
-  // The one fully reliable internal anchor: Devarim (44) is read on the Shabbat
-  // on or immediately before Tisha B'Av (10 Av). (Shavuot is NOT used as an
-  // anchor because the portion before it is Bamidbar in common years but Nasso
-  // in many leap years.) Nitzavim (51) and the cycle end give the tail.
-  const av10 = hebToGreg(hebYear, 'Av', 10);
-  const av10t = av10 ? av10.getTime() : Infinity;
-  let idxDevarim = -1;
-  R.forEach((d, i) => {
-    if (d.getTime() < av10t) idxDevarim = i;
-  });
+  const leap = isLeapYear(hebYear);
+  const pesach = on(hebYear, 'Nisan', 15);
+  const beforePesach = shabbatot.filter((d) => d < pesach).length;
+  const segments: Segment[] = [
+    // A leap year joins nothing before the summer, so its anchor is the count itself.
+    { before: pesach, last: leap ? beforePesach : 25, pairs: [22] },
+    // Pesach → Tisha B'Av. The spring pairs exist only in a common year; the
+    // summer ones (Matot-Masei, then Chukat-Balak) fill what is still missing.
+    { before: on(hebYear, 'Av', 10), last: 44, pairs: leap ? [42, 39] : springPairs(hebYear, diaspora) },
+    { before: new Date(endDate.getTime() + 1), last: 53, pairs: [51] }
+  ];
 
-  const clamp = (v: number, lo: number, hi: number) =>
-    Math.max(lo, Math.min(hi, v));
-
-  const combinedSet = new Set<number>();
-
-  // --- Segment A: parashot 1..44 (Bereishit .. Devarim) ---
-  // The four "spring" pairs (Vayakhel-Pekudei, Tazria-Metzora, Acharei-Kedoshim,
-  // Behar-Bechukotai) are combined in common (12-month) years and separate in
-  // leap (13-month) years. Any remaining combinations needed in segment A are
-  // the "summer" pairs, applied as Matot-Masei first, then Chukat-Balak.
-  const slotsA = idxDevarim + 1; // reading Shabbatot for portions 1..44
-  let needA = clamp(44 - slotsA, 0, 6);
-  const spring = info.leap ? [] : [22, 27, 29, 32];
-  // Take as many spring pairs as needed (normally all 4 in a common year).
-  const springUsed = Math.min(spring.length, needA);
-  for (let i = 0; i < springUsed; i++) combinedSet.add(spring[i]);
-  needA -= springUsed;
-  for (let i = 0; i < needA && i < SEG2_PAIRS.length; i++) {
-    combinedSet.add(SEG2_PAIRS[i]); // [42 Matot-Masei, 39 Chukat-Balak]
-  }
-
-  // --- Segment B: parashot 45..53 (Vaetchanan .. Haazinu) ---
-  // Only Nitzavim-Vayelech (51) may combine; forced by the tail Shabbat count.
-  const slotsB = R.length - 1 - idxDevarim;
-  const cB = clamp(9 - slotsB, 0, SEG3_PAIRS.length);
-  for (let i = 0; i < cB; i++) combinedSet.add(SEG3_PAIRS[i]);
-
-  let paraIdx = 1;
-  for (const shab of R) {
-    if (paraIdx > 53) break; // V'Zot HaBracha (54) is read on Simchat Torah only
-    const iso = toISOlocal(shab);
-    if (combinedSet.has(paraIdx)) {
-      result[iso] = PARASHOT[paraIdx] + '-' + PARASHOT[paraIdx + 1];
-      paraIdx += 2;
-    } else {
-      result[iso] = PARASHOT[paraIdx]!;
-      paraIdx += 1;
+  let para = 1;
+  let i = 0;
+  for (const seg of segments) {
+    let end = i;
+    while (end < shabbatot.length && shabbatot[end] < seg.before) end++;
+    const missing = seg.last - para + 1 - (end - i);
+    const joined = new Set(seg.pairs.slice(0, Math.max(0, missing)));
+    for (; i < end && para <= 53; i++) {
+      const pair = joined.has(para);
+      result[toISOlocal(shabbatot[i])] = pair
+        ? `${PARASHOT[para]}-${PARASHOT[para + 1]}`
+        : PARASHOT[para]!;
+      para += pair ? 2 : 1;
     }
   }
 
   yearParashaCache[cacheKey] = result;
   return result;
+}
+
+/** Order in which a common year joins pairs between Pesach and Tisha B'Av. Israel
+ * gains a Shabbat when Pesach starts on Shabbat (22 Nisan is ordinary there) and
+ * spends it on reading Behar and Bechukotai apart, so that pair comes last. */
+function springPairs(hebYear: number, diaspora: boolean): number[] {
+  const pesachOnShabbat = hebToGreg(hebYear, 'Nisan', 15)!.getDay() === 6;
+  return !diaspora && pesachOnShabbat ? [27, 29, 42, 39, 32] : [27, 29, 32, 42, 39];
 }
 
 /** Parashat HaShavua label for a Shabbat (Saturday), or null otherwise. */

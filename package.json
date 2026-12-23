@@ -1,6 +1,6 @@
 {
   "name": "@simplix-systems/hebrew-date-picker",
-  "version": "1.13.0",
+  "version": "1.14.0",
   "description": "A beautiful, fully-featured Hebrew & Gregorian date picker with holidays, Parashat HaShavua, range selection and keyboard shortcuts. Framework-agnostic core with Vue, React, Svelte and Angular wrappers.",
   "keywords": [
     "datepicker",
@@ -30,7 +30,9 @@
   },
   "type": "module",
   "sideEffects": [
-    "**/*.css"
+    "**/*.css",
+    "./dist/webcomponent/*",
+    "./dist/hebrew-datepicker.global.js"
   ],
   "main": "./dist/core/index.cjs",
   "module": "./dist/core/index.js",
@@ -81,11 +83,13 @@
     "CHANGELOG.md"
   ],
   "scripts": {
-    "build": "tsup && tsup --config tsup.browser.config.ts && npm run build:css && npm run build:svelte",
+    "build": "tsup && tsup --config tsup.browser.config.ts && npm run build:css && npm run build:svelte && npm run build:angular",
     "prepublishOnly": "npm run build",
     "build:css": "node scripts/copy-css.mjs",
-    "build:svelte": "svelte-package -i src/svelte -o dist/svelte || echo 'svelte-package optional'",
-    "typecheck": "tsc --noEmit",
+    "build:svelte": "svelte-package -i src/svelte -o dist/svelte --tsconfig tsconfig.svelte.json",
+    "build:angular": "node scripts/build-angular.mjs",
+    "check:dist": "node scripts/check-dist.mjs",
+    "typecheck": "tsc --noEmit && ngc -p tsconfig.angular.json --noEmit",
     "test": "node --test",
     "dev": "tsup --watch",
     "pretest": "tsc -p tsconfig.test.json && node -e \"require('fs').writeFileSync('lib-cjs/package.json','{\\\"type\\\":\\\"commonjs\\\"}')\"",
@@ -120,16 +124,20 @@
     }
   },
   "devDependencies": {
+    "@angular/compiler": "^17.0.0",
+    "@angular/compiler-cli": "^17.0.0",
     "@angular/core": "^17.0.0",
     "@angular/forms": "^17.0.0",
+    "@sveltejs/package": "^2.3.0",
     "@types/react": "^18.2.0",
+    "cross-env": "^7.0.3",
+    "jsdom": "^24.0.0",
     "react": "^18.2.0",
+    "react-dom": "^18.2.0",
     "svelte": "^4.2.0",
     "tsup": "^8.0.0",
-    "typescript": "^5.4.0",
-    "vue": "^3.4.0",
-    "cross-env": "^7.0.3",
-    "jsdom": "^24.0.0"
+    "typescript": "~5.4.5",
+    "vue": "^3.4.0"
   },
   "engines": {
     "node": ">=16"

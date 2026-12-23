@@ -32,7 +32,7 @@
 ## יכולות
 
 - **שני לוחות באחד** — מעבר בלחיצה בין תצוגה עברית (`עברי`) ולועזית (`לועזי`).
-- **לוח עברי אמיתי** — שנים וימים בגימטריה (`תשפ״ו`, `ט״ו`), שנים מעוברות (`אדר א׳`/`אדר ב׳`), מבוסס על מנוע ה-`Intl` של הדפדפן/Node — ולכן **בלי תלויות** ובלי טבלאות נתונים לתחזק.
+- **לוח עברי אמיתי** — שנים וימים בגימטריה (`תשפ״ו`, `ט״ו`), שנים מעוברות (`אדר א׳`/`אדר ב׳`), מחושב לפי הכללים הקבועים של הלוח — ולכן אותו תאריך בכל דפדפן, **בלי תלויות** ובלי טבלאות נתונים לתחזק.
 - **מצב טווח (range)** — שני חודשים זה לצד זה; בוחרים תאריך התחלה באחד ותאריך סיום בשני, ומקבלים טווח ממוין.
 - **מצב חודשים בלבד** — להסתרת רשת הימים כשצריך לבחור רק חודש.
 - **מצב שנים בלבד** — הצגת רשת השנים בלבד כשצריך לבחור רק שנה.
@@ -139,7 +139,9 @@ export class DemoComponent {
 </script>
 ```
 
-מאפיינים בוליאניים: `inline`, `highlight-shabbat`, `highlight-holidays`, `show-parasha`, `show-tooltips`, `diaspora`. עבור טווח או `labels` מותאם — קבעו את ה-`.value` / `.labels` כ-**properties** ב-JS. ראו `examples/demo.html` להדגמה מלאה.
+כל אפשרות מהטבלה למטה היא מאפיין ב-kebab-case ‏(`show-parasha`, ‏`time-format`, ‏`display-calendar`, ‏`primary-color`…). מאפיין בוליאני פעיל כשהוא קיים, וכבוי עם `="false"`. הרכיב מציג את הלוח במקום; `inline="false"` — או `icon-only` / ‏`allow-input` — מציג שדה קלט.
+
+טווח נכתב כ-JSON, ‏`value='{"start":"2026-06-01","end":"2026-06-30"}'`, או דרך המאפיין `.value` ב-JS. אפשרויות שאינן טקסט הן מאפייני JS: ‏`.labels`, ‏`.presets`, ‏`.disabledDates`, ‏`.isDateDisabled`, ‏`.inputAttrs`, ‏`.appendTo`. (גם `disabled-dates="2026-12-25, 2026-12-26"` עובד.) הדגמה מלאה ב-`examples/demo.html`.
 
 **אין כלי build?** השתמשו בבנייה הגלובלית עם `<script>` רגיל (עובד גם מ-`file://`):
 
@@ -178,14 +180,19 @@ input.addEventListener('click', () => {
 | `calendar` | `'gregorian' \| 'hebrew'` | `'hebrew'` | הלוח הראשי/ברירת המחדל. |
 | `mode` | `'single' \| 'range'` | `'single'` | תאריך בודד או טווח התחלה–סיום (שני לוחות). |
 | `precision` | `'day' \| 'month' \| 'year'` | `'day'` | `'month'` מציג רק את רשת החודשים (בחירת חודשים בלבד); `'year'` מציג רק את רשת השנים (בחירת שנים בלבד). |
-| `inline` | `boolean` | `true` (רכיב) | תצוגה מוטמעת, או חלונית קופצת. |
-| `value` | `string \| { start, end } \| null` | `null` | ערך התחלתי. ISO `"YYYY-MM-DD"`; אובייקט במצב טווח. |
-| `min` / `max` | `string \| null` | `null` | התאריך המוקדם/המאוחר ביותר לבחירה (ISO). |
+| `inline` | `boolean` | `false` (ב-Web Component: ‏`true`) | הלוח מוצג במקום, או שדה שפותח אותו כחלונית קופצת. |
+| `disabled` | `boolean` | `false` | הצגת הערך בלי אפשרות לשנות אותו. אפשר להחליף בכל רגע. |
+| `readonly` | `boolean` | `false` | כמו `disabled`, אבל אפשר להיכנס לשדה ולהעתיק ממנו, ואפשר לדפדף בלוח שמוצג במקום. |
+| `value` | `string \| Date \| { start, end } \| null` | `null` | הערך. ISO `"YYYY-MM-DD"`, אפשר עם שעה (`T` או רווח); ערך עם `Z` / ‏`+03:00` ואובייקט `Date` מוצגים בשעון המקומי. אובייקט במצב טווח. מה שחוזר הוא תמיד מחרוזות ISO, או `null` כשהשדה ריק. |
+| `min` / `max` | `string \| null` | `null` | התאריך המוקדם/המאוחר ביותר לבחירה (ISO) — בלחיצה, במקלדת, בהקלדה, בהדבקה, ב"היום" ובטווחים המהירים. |
+| `disabledDates` | `Array<string \| { start, end }>` | — | ימים, או רצפים של ימים, שאי אפשר לבחור. |
+| `isDateDisabled` | `(iso) => boolean` | — | אותו דבר בתור כלל, ראו [חסימת ימים](#חסימת-ימים). |
 | `highlightShabbat` | `boolean` | `true` | הדגשת שבתות. |
 | `highlightHolidays` | `boolean` | `true` | סימון חגים תורניים + טולטיפ. |
 | `showParasha` | `boolean` | `true` | הצגת פרשת השבוע בשבת. |
-| `outsideDays` | `boolean` | `false` | הצגת ימי החודש הקודם/הבא בתוך הלוח (באפור, ניתנים לבחירה). |
-| `lang` | `'he' \| 'en'` | `'he'` | שפת הממשק (תוויות + locale ברירת מחדל); `labels` עדיין גובר. |
+| `outsideDays` | `boolean` | `true` | הצגת ימי החודש הקודם/הבא בתוך הלוח (באפור, ניתנים לבחירה). |
+| `lang` | `'he' \| 'en' \| 'auto'` | `'he'` | שפת הממשק: תוויות, שמות חודשים וכיוון; `labels` עדיין גובר. ‏`'auto'` הולך לפי הדף — מאפיין `lang` הקרוב, אחר כך `<html lang>`, ואם אין אז עברית — ומתעדכן כשהוא משתנה. |
+| `locale` | `string` | לפי `lang` | ה-locale של שמות החודשים והתצוגה המקדימה (`'he-IL'`, `'en-US'`, `'fr'`…). |
 | `seconds` | `boolean` | `false` | בחירת שניות גם (`"YYYY-MM-DDTHH:mm:ss"`). דורש `time`. |
 | `rounded` | `boolean` | `false` | תאי ימים עגולים במקום מרובעים. |
 | `headerBorder` | `boolean` | `true` | מסגרת סביב חיצי הניווט וה-pills של הכותרת. `false` = כותרת ללא מסגרת (שום דבר אחר לא משתנה). |
@@ -200,19 +207,50 @@ input.addEventListener('click', () => {
 | `size` | `'sm' \| 'md' \| 'lg'` | `'md'` | גודל כללי של הבורר. |
 | `compact` | `boolean` | `false` | תצוגה מינימלית: מסתיר תאריך משני, כותרת משנה ותצוגה מקדימה. |
 | `closeOnSelect` | `boolean` | `true` | סגירת החלונית הקופצת בעת בחירת יום (מתעלם כש-`time` פעיל — אישור דרך הכפתור). |
+| `rangeBehavior` | `'adjust' \| 'restart'` | `'adjust'` | מצב טווח: מה עושה לחיצה כשהטווח כבר מלא. ‏`'adjust'` מזיז את ההתחלה (בלוח ההתחלה) או את הסוף (בלוח הסוף). ‏`'restart'` מתחיל טווח חדש, והלחיצה הבאה משלימה אותו. |
+| `singleDayRange` | `boolean` | `false` | מצב טווח: סגירה אחרי לחיצה אחת לוקחת את אותו יום כהתחלה וכסוף. בלי זה טווח שלא הושלם נזרק. ‏`Esc` תמיד זורק אותו. |
+| `emitPartial` | `boolean` | `false` | מצב טווח: לדווח גם על טווח שיש בו רק יום אחד, ‏`{ start, end: '' }`. |
 | `presets` | `boolean \| RangePreset[]` | `false` | מצב טווח: סרגל טווחים מהירים (היום, אתמול, 7/30 הימים האחרונים, החודש/השנה הזו והקודמים + מותאם אישית). "החודש הזה" וכן "החודש/השנה שעברה" הם טווחים מלאים (עברי או לועזי, לפי הלשונית הפעילה — בעברית: א׳ תשרי → כ״ט אלול); "השנה הזו" היא חלון מתגלגל — מאותו יום לפני שנה ועד היום. אפשר להעביר מערך `{ label, range }` להתאמה מלאה. |
 | `iconOnly` | `boolean` | `false` | מצב input: הצגת כפתור סמל-לוח בלבד במקום שדה טקסט (טריגר בלבד, ללא ערך גלוי/מוקלד). |
 | `allowInput` | `boolean` | `true` | מצב input: אפשרות הקלדת תאריך חופשי בשדה (חל רק על יום בלוח לועזי, בחירה בודדת). כשמופעל — לחיצה על השדה פותחת את הלוח עם סמן מוכן להקלדה ומשאירה את השדה גלוי; `false` = פתיחה בלחיצה בלבד. |
+| `openOnInputClick` | `boolean` | `true` | מצב input בתצוגה לועזית: `false` = רק סמל הלוח פותח את החלונית. |
+| `name`, `id`, `autocomplete`, `required`, `placeholder` | | ‏`autocomplete`: ‏`'off'` | מצב input: מאפיינים של השדה עצמו, כך ש-`<label for>` עובד. טופס שולח את הטקסט שמוצג, לא את ערך ה-ISO. ב-Angular וב-Web Component המזהה נקרא `inputId` / ‏`input-id`. |
+| `inputAttrs` | `object` | — | מצב input: כל מאפיין אחר של השדה, למשל `{ 'aria-describedby': 'hint' }`. ב-Vue וב-React מאפייני `aria-*` עוברים לשדה לבד. |
+| `appendTo` | `HTMLElement \| string` | הדף, או חלון הדו-שיח שסביב השדה | חלונית: לאן להוסיף אותה (אלמנט או סלקטור). |
+| `zIndex` | `number` | `9999` | חלונית: ה-`z-index` שלה. לכולן בבת אחת: ‏`setGlobalConfig({ zIndex })`, או `--hdp-z-index` על `:root`. |
 | `labels` | `Partial<PickerLabels>` | — | דריסת כל טקסט גלוי (ראו למטה). |
 
 **אירועים / קישור ערך**
 
-- Vue: ‏`v-model` + ‏`@change="(result) => …"`.
-- React: ‏`onChange={(value, result) => …}`.
-- Svelte: ‏`bind:value` + ‏`on:change`.
-- Angular: ‏`[(value)]` (וגם ‏`ControlValueAccessor`, כך שעובד עם ‏`formControlName`) + ‏`(change)`.
+| | ערך | התחיל טווח | נוקה | נפתח | נסגר |
+| --- | --- | --- | --- | --- | --- |
+| Vue | `v-model`, ‏`@change` (התוצאה) | `@range-start` | `@clear` | `@open` | `@close` |
+| React | `onChange(value, result)` | `onRangeStart` | `onClear` | `onOpen` | `onClose` |
+| Svelte | `bind:value`, ‏`on:change` | `on:rangeStart` | `on:clear` | `on:open` | `on:close` |
+| Angular | `[(value)]` או `formControlName`, ‏`(change)` | `(rangeStart)` | `(clear)` | `(open)` | `(close)` |
+| Web Component | `.value`, ‏`change` | `range-start` | `clear` | `open` | `close` |
+| ליבה | `onSelect(result)` | `onRangeStart` | `onClear` | `onOpen` | `onClose` |
 
-ה-**result** שמוחזר הוא `{ iso, type }` לתאריך בודד, או `{ start, end, type }` לטווח — כש-`type` הוא הלוח שהיה פעיל.
+- הערך הוא מחרוזת ISO, ‏`{ start, end }` במצב טווח, או `null` כשניקו אותו.
+- ה-**result** הוא `{ iso, type }`, או `{ start, end, type }` לטווח (מחרוזות ריקות אחרי ניקוי), כש-`type` הוא הלוח שהיה פעיל.
+- טווח מדווח פעם אחת, כששני הימים נבחרו. "התחיל טווח" נותן את היום הראשון.
+- "נסגר" נותן את הסיבה: ‏`'select'`, ‏`'escape'`, ‏`'tab'`, ‏`'outside'` או `'api'`.
+
+את `DatePicker` ו-`DateInput` של הליבה אפשר להפעיל בזמן ריצה עם `setValue()`, ‏`setLang()` (`DatePicker`), ‏`setTheme()` (`DatePicker`), ‏`setDisabled()`, ‏`setReadonly()`, ‏`update()`, ‏`close()` ו-`destroy()`. ‏`update({ … })` משנה את `presets`, ‏`disabledDates`, ‏`isDateDisabled`, ‏`appendTo`, ‏`zIndex` ואת מאפייני השדה בלי לסגור חלונית פתוחה. העוטפים עושים זאת לבד.
+
+### חסימת ימים
+
+```js
+import { parseISO, getHoliday } from '@simplix-systems/hebrew-date-picker';
+
+// בלי שבתות ובלי ימים טובים
+const isDateDisabled = (iso) => {
+  const day = parseISO(iso);
+  return day.getDay() === 6 || getHoliday(day)?.type === 'yomtov';
+};
+```
+
+יום חסום אי אפשר לבחור בלחיצה, בהקלדה, בהדבקה או במקלדת. טווח יכול לעבור מעליו, אבל לא להתחיל או להסתיים בו; טווח מהיר מתקצר לחלק הפנוי שלו. ברזולוציית חודש / שנה הכלל נשאל על היום הראשון של החודש / השנה.
 
 ### דוגמה — חודשים בלבד
 
@@ -233,7 +271,7 @@ input.addEventListener('click', () => {
 
 ```html
 <HebrewDatePicker v-model="range" mode="range" />
-<!-- range === { start: "2026-06-01", end: "2026-06-30" } -->
+<!-- range === { start: "2026-06-01", end: "2026-06-30" }, או null אחרי ניקוי -->
 ```
 
 ---
@@ -244,12 +282,15 @@ input.addEventListener('click', () => {
 | --- | --- | --- | --- |
 | `← / →` | ‎± יום | ‎± חודש | ‎± שנה |
 | `↑ / ↓` | ‎± שבוע | ‎± שורה | ‎± שורה |
-| `PageUp` / `PageDown` | ‎± חודש | ‎± שנה | ‎± בלוק 24 שנים |
+| `PageUp` / `PageDown` | ‎± חודש (עם `Shift`: ‎± שנה) | ‎± שנה | ‎± בלוק 20 שנה |
 | `Home` / `End` | תחילת/סוף החודש | ינואר/דצמבר (תשרי/אלול) | קצות הבלוק |
-| `Enter` | אישור הבחירה | | |
+| `Enter` | בחירת היום המסומן | בחירת החודש | בחירת השנה |
 | `Esc` | סגירת החלונית | | |
+| `Tab` | לפקד הבא; אחרי האחרון החלונית נסגרת והפוקוס עובר לשדה הבא | | |
 
-> הפריסה היא **RTL**, ולכן `→` עובר ליום ה*קודם* ו-`←` ליום ה*הבא* — בהתאם לכיוון הוויזואלי.
+> החצים הולכים לפי מה שרואים: בעברית (**RTL**) ‏`→` הוא היום ה*קודם* ו-`←` היום ה*הבא*; באנגלית (LTR) להפך.
+
+בשדה: כניסה עם `Tab` מציגה את הלוח ומשאירה את הפוקוס בשדה; `↓` נכנס ללוח. בשדה של יום לועזי אפשר להקליד (`DD/MM/YYYY`, ועם `time` גם `HH:mm`); בכל שדה אפשר להדביק תאריך לועזי, ובשדה טווח — זוג תאריכים.
 
 מעבר עכבר מעל חץ ניווט, גלולת חודש או גלולת שנה מציג טולטיפ עם היעד (למשל *"חודש הבא — ניסן (PgDn)"*).
 
@@ -291,7 +332,9 @@ export default defineNuxtPlugin(() => {
 
 ### טקסטים שניתן לדרוס
 
-‏`gregorianTab`, `hebrewTab`, `today`, `clear`, `confirm`, `rangeStart`, `rangeEnd`, `pickMonth`, `pickYear`, `prevMonth`, `nextMonth`, `prevYear`, `nextYear`, `hebrewPreview`, `gregorianPreview`, `weekdays` (מערך של 7, ראשון תחילה).
+‏`gregorianTab`, `hebrewTab`, `today`, `clear`, `confirm`, `rangeStart`, `rangeEnd`, `pickMonth`, `pickYear`, `prevMonth`, `nextMonth`, `prevYear`, `nextYear`, `jumpPrevYear`, `jumpNextYear`, `hebrewPreview`, `gregorianPreview`, `openPicker` (השם הנגיש של כפתור הסמל), `popupTitle` (השם הנגיש של החלונית), `presetToday`, `presetYesterday`, `presetLast7Days`, `presetLast30Days`, `presetThisMonth`, `presetLastMonth`, `presetThisYear`, `presetLastYear`, `presetCustom`, `weekdays` (מערך של 7, ראשון תחילה).
+
+תוויות גלובליות שייכות ל-`lang` הגלובלי; בורר בשפה האחרת נשאר עם התוויות שלו.
 
 ---
 
@@ -317,6 +360,7 @@ export default defineNuxtPlugin(() => {
 | `--hdp-shabbat-bg` | רקע יום שבת |
 | `--hdp-holiday` | צבע טקסט/סימון חג |
 | `--hdp-radius` / `--hdp-radius-sm` | עיגול פינות |
+| `--hdp-z-index` | ה-`z-index` של החלוניות (מגדירים על `:root`; ‏9999 אם לא הוגדר) |
 | `--hdp-row-h` | גובה שורה בלוח הימים (כ-50px ב-`md`); רשת החודשים/השנים נגזרת ממנו כדי שגובה החלון יישאר יציב. |
 
 ---
@@ -352,7 +396,7 @@ getParasha(new Date('2026-06-13'));    // פרשת השבוע לאותה שבת 
 
 ## הערה על דיוק
 
-הלוח העברי מחושב ממנוע ה-`Intl` של הסביבה, כך שההמרות תואמות את נתוני ה-Unicode של הסביבה. לוגיקת החגים והפרשות נוהגת כברירת מחדל כמנהג **ארץ ישראל** (יום-טוב אחד; שמיני עצרת = שמחת תורה בכ״ב תשרי). עם `diaspora: true` מתקבל מחזור חו״ל (2 ימים טובים ופרשיות חו״ל). החבילה כוללת בדיקות (`npm test`) המאמתות המרות הלוך-ושוב, שנים מעוברות, ושיבוץ פרשות לאורך שנים רבות.
+התאריך העברי מחושב לפי הכללים הקבועים של הלוח, ולכן אינו תלוי בדפדפן. (בחלק ממנועי ה-`Intl` הישנים יש טעות של יום לאורך שנים שלמות, למשל ה׳תת״ו.) ‏`Intl` משמש רק לשמות החודשים. לוגיקת החגים והפרשות נוהגת כברירת מחדל כמנהג **ארץ ישראל** (יום-טוב אחד; שמיני עצרת = שמחת תורה בכ״ב תשרי). עם `diaspora: true` מתקבל מחזור חו״ל (2 ימים טובים ופרשיות חו״ל). החבילה כוללת בדיקות (`npm test`) המאמתות המרות הלוך-ושוב, שנים מעוברות, ואת הפרשות המחוברות בשנים ה׳תש״פ–ה׳תק״ץ מול [hebcal](https://www.hebcal.com/), בשני המנהגים.
 
 ## רישיון
 

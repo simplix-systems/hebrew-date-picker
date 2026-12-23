@@ -1,6 +1,6 @@
 // dates.ts - Gregorian helpers + ISO <-> Date conversion.
 import { getGlobalConfig } from './config';
-import type { ISODate } from './types';
+import type { ISODate, PickerOptions } from './types';
 
 function pad(n: number): string {
   return String(n).padStart(2, '0');
@@ -48,17 +48,80 @@ export function clampToMin(d: Date): Date {
   return d.getTime() < MIN_DATE.getTime() ? new Date(MIN_DATE) : d;
 }
 
-/** Localized Gregorian month names (long) for the configured locale. */
-export function gregMonthNames(): string[] {
-  const fmt = new Intl.DateTimeFormat(getGlobalConfig().locale, {
-    month: 'long'
-  });
+/** Localized Gregorian month names (long). Default locale: the global config's. */
+export function gregMonthNames(locale: string = getGlobalConfig().locale): string[] {
+  const fmt = new Intl.DateTimeFormat(locale, { month: 'long' });
   return Array.from({ length: 12 }, (_, i) => fmt.format(new Date(2021, i, 1)));
 }
 
 /** Strip time → midnight local. */
 export function atMidnight(d: Date): Date {
   return new Date(d.getFullYear(), d.getMonth(), d.getDate());
+}
+
+/** Midnight-safe local Date for ANY year (0–99 and BCE included), or null when
+ * the day doesn't exist (31 February). `month` is 1-based. */
+function realDate(y: number, month: number, day: number): Date | null {
+  const d = new Date(2000, month - 1, day);
+  d.setFullYear(y, month - 1, day);
+  return d.getMonth() === month - 1 && d.getDate() === day ? d : null;
+}
+
+/** Numbers → ISO date, or '' when the day doesn't exist. `month` is 1-based. */
+export function makeISO(y: number, month: number, day: number): ISODate {
+  return toISO(realDate(y, month, day));
+}
+
+/**
+ * Split a stored value into its date and "HH:mm:ss" time ('' when it has none).
+ * Accepts "YYYY-MM-DD", "YYYY-MM-DDTHH:mm[:ss]", the SQL form with a space, and
+ * instants with a zone ("…T21:00:00.000Z", "…+03:00"), which become LOCAL time —
+ * a server that serializes local midnight as UTC would otherwise show the
+ * previous day.
+ */
+export function splitDateTime(value: string | null | undefined): { date: ISODate; time: string } {
+  const s = String(value ?? '').trim();
+  const m = s.match(
+    /^(-?\d+-\d{1,2}-\d{1,2})(?:[T ](\d{1,2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?\s*(Z|[+-]\d{2}:?\d{2})?)?$/i
+  );
+  if (!m || !parseISO(m[1])) return { date: '', time: '' };
+  if (m[5]) {
+    const instant = new Date(s.replace(' ', 'T'));
+    if (!isNaN(instant.getTime())) {
+      const t = [instant.getHours(), instant.getMinutes(), instant.getSeconds()];
+      return { date: toISO(instant), time: t.map(pad).join(':') };
+    }
+  }
+  const date = toISO(parseISO(m[1]));
+  return { date, time: m[2] ? `${m[2].padStart(2, '0')}:${m[3]}:${m[4] || '00'}` : '' };
+}
+
+/** Whether the span [first, last] has no day inside [min, max] (or lies before
+ * the calendar's floor). For a single day pass it twice. Time parts of the
+ * limits are ignored, so `min: "2026-06-10T00:00"` keeps 10 June selectable. */
+export function isOutOfRange(
+  first: ISODate,
+  last: ISODate,
+  min?: ISODate | null,
+  max?: ISODate | null
+): boolean {
+  if (compareISO(last, MIN_ISO) < 0) return true;
+  const lo = splitDateTime(min).date;
+  const hi = splitDateTime(max).date;
+  return (!!lo && compareISO(last, lo) < 0) || (!!hi && compareISO(first, hi) > 0);
+}
+
+/** Whether [first, last] (one day: pass it twice) is blocked by the app's own rules. */
+export function isBlocked(
+  first: ISODate,
+  last: ISODate,
+  rules: Pick<PickerOptions, 'disabledDates' | 'isDateDisabled'>
+): boolean {
+  if (rules.isDateDisabled?.(first)) return true;
+  return !!rules.disabledDates?.some((d) => {
+    const [from, to] = typeof d === 'string' ? [d, d] : [d.start, d.end];
+    return compareISO(from, first) <= 0 && compareISO(last, to) <= 0;
+  });
 }
 
 /** Compare two ISO dates: -1, 0, 1. Empty strings sort first. Numeric-aware,

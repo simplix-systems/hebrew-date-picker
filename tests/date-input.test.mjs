@@ -17,6 +17,7 @@ if (JSDOM) {
   globalThis.Event = dom.window.Event;
   globalThis.CustomEvent = dom.window.CustomEvent;
   globalThis.MouseEvent = dom.window.MouseEvent;
+  globalThis.getComputedStyle = dom.window.getComputedStyle;
   globalThis.KeyboardEvent = dom.window.KeyboardEvent;
 
   const { DateInput } = await import('../lib-cjs/core/index.js');

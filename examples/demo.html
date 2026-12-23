@@ -104,14 +104,7 @@
     code.snippet { display: block; width: 100%; max-height: 300px; background: var(--code-bg); color: var(--code-fg); border-radius: 10px; padding: 14px; font-size: 12px; white-space: pre; overflow: auto; line-height: 1.6; direction: ltr; text-align: left; font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
 
     /* ---------- Date input (showInput mode) ---------- */
-    .di-wrap { position: relative; width: 290px; max-width: 100%; }
-    .di-input { width: 100%; font: inherit; font-size: 15px; padding: 11px 40px 11px 36px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); color: var(--text); }
-    .di-input:focus { outline: none; border-color: var(--brand); box-shadow: 0 0 0 3px var(--brand-soft); }
-    .di-input[readonly] { cursor: pointer; }
-    .di-cal { position: absolute; inset-inline-start: 12px; top: 50%; transform: translateY(-50%); font-size: 17px; opacity: .6; cursor: pointer; }
-    .di-cal:hover { opacity: .9; }
-    .di-clear { position: absolute; inset-inline-end: 9px; top: 50%; transform: translateY(-50%); border: none; background: var(--border); color: var(--heading); width: 21px; height: 21px; border-radius: 50%; cursor: pointer; font-size: 12px; line-height: 1; display: none; }
-    .di-clear.show { display: inline-flex; align-items: center; justify-content: center; }
+    .field-host { width: 290px; max-width: 100%; }
 
     /* ---------- min / max fields (open the library's own picker) ---------- */
     .mm-wrap { display: flex; gap: 8px; flex-wrap: wrap; }
@@ -300,7 +293,7 @@
   <script src="../dist/hebrew-datepicker.global.js"></script>
   <script>
     const H = HebrewDatePicker;
-    const { DatePicker, parseISO, toISO, hebFullString, hebMonthYearLabel, hebYearGematriaFull, gregToHebParts } = H;
+    const { DatePicker, DateInput, formatValue, toISO } = H;
 
     /* ---------------- i18n ---------------- */
     const DICT = {
@@ -400,59 +393,11 @@
       return o;
     }
 
-    const p2 = (n) => String(n).padStart(2, '0');
     const fmtResult = (r) => 'iso' in r
       ? `iso: ${r.iso || '—'} · ${t('calWord')}: ${r.type}`
       : `${t('rangeWord')}: ${r.start || '—'} → ${r.end || '—'}`;
 
-    // Format a single ISO date for the input, honoring displayCalendar + precision.
-    function fmtInput(iso, opts) {
-      if (!iso) return '';
-      const d = parseISO(iso.split('T')[0]);
-      if (!d) return '';
-      const heb = opts.displayCalendar === 'hebrew';
-      // When a time picker is on, show the time part too (HH:mm[:ss]).
-      const tPart = opts.time && String(iso).includes('T')
-        ? ' ' + String(iso).split('T')[1].slice(0, opts.seconds ? 8 : 5)
-        : '';
-      if (opts.precision === 'year') return heb ? hebYearGematriaFull(gregToHebParts(d).year) : String(d.getFullYear());
-      if (opts.precision === 'month') return heb ? hebMonthYearLabel(d) : `${p2(d.getMonth() + 1)}/${d.getFullYear()}`;
-      if (heb) return hebFullString(d) + tPart;
-      return `${p2(d.getDate())}/${p2(d.getMonth() + 1)}/${d.getFullYear()}` + tPart;
-    }
-    // Parse a typed DD/MM/YYYY (gregorian) -> ISO, or '' if incomplete/invalid.
-    function parseTyped(text) {
-      const m = text.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
-      if (!m) return '';
-      const [, dd, mm, yyyy] = m;
-      const d = new Date(+yyyy, +mm - 1, +dd);
-      if (d.getDate() !== +dd || d.getMonth() !== +mm - 1) return '';
-      return toISO(d);
-    }
-    // Flexible Gregorian parse for PASTED text: DD/MM/YYYY, D.M.YYYY, YYYY-MM-DD…
-    function parseGregFlexible(text) {
-      text = String(text).trim();
-      let m = text.match(/^(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{4})$/);
-      if (m) { const d = new Date(+m[3], +m[2] - 1, +m[1]); if (d.getDate() === +m[1] && d.getMonth() === +m[2] - 1) return toISO(d); }
-      m = text.match(/^(\d{4})[\/.\-](\d{1,2})[\/.\-](\d{1,2})$/);
-      if (m) { const d = new Date(+m[1], +m[2] - 1, +m[3]); if (d.getMonth() === +m[2] - 1 && d.getDate() === +m[3]) return toISO(d); }
-      return '';
-    }
-    // A masked DD/MM/YYYY date (imask-style, but no underscores): auto-insert the
-    // "/" separators and clamp out-of-range day/month as they're typed.
-    function maskDigits(text) {
-      const dg = text.replace(/\D/g, '').slice(0, 8);
-      let day = dg.slice(0, 2), mon = dg.slice(2, 4), yr = dg.slice(4, 8);
-      if (day.length === 2) day = String(Math.min(31, Math.max(1, +day))).padStart(2, '0');
-      if (mon.length === 2) mon = String(Math.min(12, Math.max(1, +mon))).padStart(2, '0');
-      let s = day;
-      if (dg.length >= 2) s += '/' + mon;   // first "/" once the day is complete
-      if (dg.length >= 4) s += '/' + yr;    // second "/" once the month is complete
-      return s;
-    }
-
     let picker = null;
-    let currentValue = null; // string ISO (single) | { start, end } (range) | null
 
     /* ------- min / max — picked with the library's own picker (not the native input) ------- */
     let minISO = '', maxISO = '';
@@ -461,7 +406,7 @@
       const pairs = [['minDate', 'minClear', minISO], ['maxDate', 'maxClear', maxISO]];
       for (const [inputId, clearId, iso] of pairs) {
         const input = document.getElementById(inputId);
-        input.value = iso ? fmtInput(iso, { displayCalendar: val('calendar'), precision: 'day' }) : '';
+        input.value = iso ? formatValue(iso, { calendar: val('calendar'), locale: uiLang === 'en' ? 'en-US' : 'he-IL' }) : '';
         input.title = iso;
         document.getElementById(clearId).classList.toggle('show', !!iso);
       }
@@ -499,185 +444,18 @@
     wireMinMax('min');
     wireMinMax('max');
 
-    function applyColor() {
-      if (chk('usecolor')) {
-        requestAnimationFrame(() => document.querySelector('.hdp-popup')?.style.setProperty('--hdp-primary', document.getElementById('primaryColor').value));
-      }
-    }
-
-    function buildInput(opts) {
-      const isRange = opts.mode === 'range';
-      // Only a single Gregorian day is numerically editable; range / month /
-      // year / Hebrew display are click-to-open only. `allowInput: false` also
-      // disables typing (click-to-open only).
-      const editable = opts.allowInput !== false && opts.displayCalendar === 'gregorian' && opts.precision === 'day' && !isRange;
-
-      // iconOnly: render just a calendar-icon trigger (no text field).
-      if (opts.iconOnly) {
-        const w = document.createElement('div');
-        w.className = 'hdp-field hdp-field-icononly';
-        w.style.width = 'auto';
-        w.innerHTML =
-          '<button class="hdp-icon-btn" type="button" aria-label="' + t('clickToPick') + '">' +
-          '<svg class="hdp-cal-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg></button>';
-        const btn = w.querySelector('.hdp-icon-btn');
-        const mark = () => btn.classList.toggle('is-selected',
-          isRange ? !!(currentValue && (currentValue.start || currentValue.end)) : !!currentValue);
-        let isOpen = false;
-        btn.addEventListener('click', (e) => {
-          e.stopPropagation();
-          if (isOpen) return;
-          picker = new DatePicker({
-            ...opts, inline: false, value: currentValue || null,
-            onClose: () => { isOpen = false; },
-            onSelect: (r) => {
-              currentValue = 'iso' in r ? r.iso : { start: r.start, end: r.end };
-              out.textContent = fmtResult(r); mark();
-            }
-          }).open(btn);
-          isOpen = true; applyColor();
-        });
-        mark();
-        return w;
-      }
-
-      const wrap = document.createElement('div');
-      wrap.className = 'di-wrap';
-      wrap.innerHTML =
-        '<span class="di-cal"><svg class="hicon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg></span>' +
-        '<input class="di-input" type="text" inputmode="numeric" />' +
-        '<button class="di-clear" type="button"></button>';
-      const input = wrap.querySelector('.di-input');
-      const clear = wrap.querySelector('.di-clear');
-      const calIcon = wrap.querySelector('.di-cal');
-      const gregDisplay = opts.displayCalendar === 'gregorian';
-      // Does clicking the INPUT open the picker? Honored only for a Gregorian
-      // display (Hebrew always opens); false = open only via the calendar icon.
-      const openByInputClick = !gregDisplay || opts.openOnInputClick !== false;
-      // Never readonly (so paste fires); non-editable inputs block typed chars.
-      input.readOnly = false;
-      input.placeholder = editable ? 'DD/MM/YYYY' : t('clickToPick');
-      clear.title = t('clearTitle');
-      clear.textContent = '✕';
-
-      const hasVal = () => isRange ? !!(currentValue && (currentValue.start || currentValue.end)) : !!currentValue;
-      const refresh = () => {
-        if (isRange) {
-          const v = currentValue || {};
-          input.value = (v.start || v.end) ? `${fmtInput(v.start, opts)} – ${fmtInput(v.end, opts)}` : '';
-        } else {
-          input.value = fmtInput(currentValue, opts);
-        }
-        clear.classList.toggle('show', hasVal());
-      };
-
-      let isOpen = false; // guards against the double open→close→open flicker
-
-      const open = () => {
-        // A single click fires both `focus` and `click`; this guard stops the
-        // popup being torn down and rebuilt (which caused a visible flicker).
-        // On a 2nd click we do NOTHING here, so the browser's native click can
-        // place the caret / selection inside the input for manual editing.
-        if (isOpen) return;
-        picker = new DatePicker({
-          // Reopen on the previously-chosen value so the range (or date) is
-          // shown and can be adjusted.
-          ...opts, inline: false, value: currentValue || null,
-          // Typeable field: keep the caret in the input (don't focus the grid)
-          // and keep the input visible (panel above/below, may overflow — scroll).
-          autoFocus: !editable,
-          keepAnchorVisible: editable,
-          // NOTE: DatePicker.open() calls close() internally at its start, which
-          // fires this onClose once — that's why we set `isOpen = true` only
-          // AFTER .open() returns (below), so the flag ends up correct.
-          onClose: () => { isOpen = false; },
-          onSelect: (r) => {
-            currentValue = 'iso' in r ? r.iso : { start: r.start, end: r.end };
-            out.textContent = fmtResult(r);
-            // While the user is actively typing a Gregorian date, don't clobber
-            // the field from under the caret; otherwise mirror the selection.
-            if (!(editable && document.activeElement === input)) refresh();
-          }
-        }).open(wrap);
-        isOpen = true;
-        applyColor();
-        // NOTE: we intentionally do NOT refocus the input here. Opening leaves
-        // focus on the calendar; the user must click the input again to edit it.
-      };
-
-      // The calendar icon always opens the picker.
-      calIcon.addEventListener('click', (e) => { e.stopPropagation(); open(); });
-      if (openByInputClick) {
-        input.addEventListener('click', open);
-        input.addEventListener('focus', open);
-      }
-      // Pasting a Gregorian date works in ANY display (even Hebrew): parse it and
-      // show the result in the current calendar.
-      input.addEventListener('paste', (e) => {
-        const txt = (e.clipboardData || window.clipboardData)?.getData('text') || '';
-        const iso = parseGregFlexible(txt);
-        if (iso) {
-          e.preventDefault();
-          currentValue = iso;
-          out.textContent = `iso: ${iso} (${t('pasted')})`;
-          if (picker) picker.setValue(iso);
-          refresh();
-        }
-      });
-      // Non-editable inputs: allow click / paste / navigation, block typed chars.
-      if (!editable) {
-        input.addEventListener('keydown', (e) => {
-          if (e.ctrlKey || e.metaKey || e.key.length !== 1) return;
-          e.preventDefault();
-        });
-      }
-
-      if (editable) {
-        const commitTyped = () => {
-          const iso = parseTyped(maskDigits(input.value));
-          if (iso) {
-            currentValue = iso;
-            out.textContent = `iso: ${iso} (${t('typed')})`;
-            if (picker) picker.setValue(iso); else open();
-            return true;
-          }
-          return false;
-        };
-        input.addEventListener('input', () => {
-          // Reformat while preserving the caret position (so selecting/replacing
-          // digits mid-string doesn't jump the cursor to the end).
-          const caret = input.selectionStart;
-          const rawBefore = input.value;
-          const masked = maskDigits(rawBefore);
-          if (masked !== rawBefore) {
-            const digitsBeforeCaret = rawBefore.slice(0, caret).replace(/\D/g, '').length;
-            input.value = masked;
-            // map digit index back to a string index in the masked value
-            let idx = 0, seen = 0;
-            while (idx < masked.length && seen < digitsBeforeCaret) { if (/\d/.test(masked[idx])) seen++; idx++; }
-            try { input.setSelectionRange(idx, idx); } catch (e) { /* noop */ }
-          }
-          clear.classList.toggle('show', !!input.value);
-          commitTyped();
-        });
-        // Enter commits whatever is typed (e.g. after select-all + retype).
-        input.addEventListener('keydown', (e) => {
-          if (e.key === 'Enter') { e.preventDefault(); if (commitTyped()) { refresh(); picker?.close(); } }
-        });
-        // On blur, normalize back to the canonical display.
-        input.addEventListener('blur', () => setTimeout(refresh, 150));
-      }
-
-      clear.addEventListener('click', (e) => {
-        e.stopPropagation();
-        currentValue = null;
-        out.textContent = '—';
-        refresh();
-        picker?.close();
-      });
-
-      refresh();
-      return wrap;
+    // The library's own input field: icon, typing, pasting, clear button.
+    function mountInput(opts) {
+      const typeable = opts.allowInput !== false && opts.displayCalendar === 'gregorian' &&
+        opts.precision === 'day' && opts.mode !== 'range';
+      const host = document.createElement('div');
+      if (!opts.iconOnly) host.className = 'field-host';
+      stageInner.appendChild(host);
+      return new DateInput({
+        ...opts,
+        placeholder: typeable ? 'DD/MM/YYYY' + (opts.time ? ' HH:mm' : '') : t('clickToPick'),
+        onSelect: (r) => { out.textContent = fmtResult(r); }
+      }).mount(host);
     }
 
     // The controls column is capped to the viewport height and scrolls
@@ -696,7 +474,7 @@
       highlightHolidays: true, highlightShabbat: true, showParasha: true,
       outsideDays: true, diaspora: false, compact: false, rounded: false,
       headerBorder: true, time: false, seconds: false, timeFormat: '24',
-      timeStyle: 'native', displayCalendar: 'hebrew', closeOnSelect: true,
+      timeStyle: 'dropdown', displayCalendar: 'hebrew', closeOnSelect: true,
       openOnInputClick: true, lang: 'he', theme: 'light', presets: false,
       iconOnly: false, allowInput: true
     };
@@ -795,18 +573,16 @@
 
     function rebuild() {
       const opts = options();
-      picker?.destroy?.();
-      picker?.close?.();
+      picker?.destroy();
       stageInner.innerHTML = '';
-      currentValue = null;
       out.textContent = '—';
 
       if (chk('showInput')) {
-        stageInner.appendChild(buildInput(opts));
+        picker = mountInput(opts);
       } else {
         picker = new DatePicker({
           ...opts, inline: true,
-          value: opts.mode === 'range' ? null : new Date().toISOString().slice(0, 10),
+          value: opts.mode === 'range' ? null : toISO(new Date()),
           onSelect: (r) => { out.textContent = fmtResult(r); }
         }).mount(stageInner);
       }

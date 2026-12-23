@@ -39,16 +39,8 @@ jobs:
       - run: npm install
       - name: Build bundles
         run: npm run build
-      - name: Verify dist output exists
-        run: |
-          test -f dist/core/index.js
-          test -f dist/core/index.cjs
-          test -f dist/core/index.d.ts
-          test -f dist/vue/index.js
-          test -f dist/react/index.js
-          test -f dist/angular/index.js
-          test -f dist/webcomponent/index.js
-          test -f dist/hebrew-datepicker.css
+      - name: Verify the built package (all entries exist and import)
+        run: node scripts/check-dist.mjs
       - uses: actions/upload-artifact@v4
         with:
           name: dist

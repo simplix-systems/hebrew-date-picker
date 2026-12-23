@@ -1,0 +1,17 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "target": "ES2022",
+    "useDefineForClassFields": false,
+    "experimentalDecorators": true,
+    "declarationMap": false,
+    "sourceMap": false,
+    "outDir": ".angular-build"
+  },
+  "files": ["src/angular/index.ts"],
+  "include": [],
+  "angularCompilerOptions": {
+    "compilationMode": "partial",
+    "strictTemplates": true
+  }
+}

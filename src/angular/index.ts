@@ -7,26 +7,35 @@ import {
   EventEmitter,
   Input,
   Output,
-  OnChanges,
-  OnDestroy,
-  AfterViewInit,
   ViewChild,
   forwardRef,
-  ChangeDetectionStrategy
+  ChangeDetectionStrategy,
+  type OnChanges,
+  type OnDestroy,
+  type SimpleChanges,
+  type AfterViewInit
 } from '@angular/core';
 import { NG_VALUE_ACCESSOR, type ControlValueAccessor } from '@angular/forms';
 import { DatePicker } from '../core/picker';
 import { DateInput } from '../core/date-input';
-import type { WrapperValue } from '../shared/bind';
+import { pickLive, pickOptions, resultValue, type WrapperOptions, type WrapperValue } from '../shared/bind';
 import type {
   CalendarType,
   SelectionMode,
   Precision,
+  LangOption,
   Theme,
+  TimeFormat,
+  TimeStyle,
+  PickerSize,
   PickerResult,
   PickerLabels,
   PickerOptions,
+  PickerValue,
+  RangeBehavior,
   RangePreset,
+  FieldOptions,
+  CloseReason,
   ISODate
 } from '../core/types';
 
@@ -46,15 +55,17 @@ import type {
   ]
 })
 export class HebrewDatePickerComponent
-  implements AfterViewInit, OnChanges, OnDestroy, ControlValueAccessor
+  implements WrapperOptions, AfterViewInit, OnChanges, OnDestroy, ControlValueAccessor
 {
   @ViewChild('host', { static: true }) host!: ElementRef<HTMLElement>;
 
-  @Input() value: WrapperValue = null;
+  @Input() value: PickerValue = null;
   @Input() calendar?: CalendarType;
   @Input() mode: SelectionMode = 'single';
   @Input() precision: Precision = 'day';
   @Input() inline = false;
+  @Input() disabled = false;
+  @Input() readonly = false;
   @Input() displayCalendar?: CalendarType;
   @Input() openOnInputClick?: boolean;
   @Input() iconOnly?: boolean;
@@ -62,28 +73,49 @@ export class HebrewDatePickerComponent
   @Input() placeholder = '';
   @Input() min: ISODate | null = null;
   @Input() max: ISODate | null = null;
+  @Input() disabledDates?: PickerOptions['disabledDates'];
+  @Input() isDateDisabled?: PickerOptions['isDateDisabled'];
   @Input() highlightShabbat?: boolean;
   @Input() highlightHolidays?: boolean;
   @Input() showParasha?: boolean;
+  @Input() outsideDays?: boolean;
   @Input() diaspora?: boolean;
   @Input() time?: boolean;
   @Input() seconds?: boolean;
-  @Input() timeFormat?: '12' | '24';
-  @Input() timeStyle?: 'native' | 'dropdown' | 'stepper' | 'clock' | 'normal' | 'mobile';
+  @Input() timeFormat?: TimeFormat;
+  @Input() timeStyle?: TimeStyle;
+  @Input() lang?: LangOption;
+  @Input() locale?: string;
+  @Input() rounded?: boolean;
+  @Input() headerBorder?: boolean;
   @Input() primaryColor?: string;
   @Input() theme?: Theme;
-  @Input() size?: 'sm' | 'md' | 'lg';
+  @Input() size?: PickerSize;
   @Input() compact?: boolean;
   @Input() closeOnSelect?: boolean;
   @Input() showTooltips?: boolean;
   @Input() presets?: boolean | RangePreset[];
   @Input() labels?: Partial<PickerLabels>;
+  @Input() rangeBehavior?: RangeBehavior;
+  @Input() emitPartial?: boolean;
+  @Input() singleDayRange?: boolean;
+  @Input() appendTo?: PickerOptions['appendTo'];
+  @Input() zIndex?: number;
+  @Input() name?: string;
+  /** `id` of the input field. (`id` would also stay on this component's element.) */
+  @Input() inputId?: string;
+  @Input() autocomplete?: string;
+  @Input() required?: boolean;
+  @Input() inputAttrs?: FieldOptions['inputAttrs'];
 
   @Output() valueChange = new EventEmitter<WrapperValue>();
   @Output() change = new EventEmitter<PickerResult>();
+  @Output() rangeStart = new EventEmitter<ISODate>();
+  @Output() clear = new EventEmitter<void>();
+  @Output() open = new EventEmitter<void>();
+  @Output() close = new EventEmitter<CloseReason>();
 
-  private picker: DatePicker | null = null;
-  private field: DateInput | null = null;
+  private view: DatePicker | DateInput | null = null;
   private sig = '';
   private onCVAChange: (v: WrapperValue) => void = () => {};
   private onTouched: () => void = () => {};
@@ -92,61 +124,43 @@ export class HebrewDatePickerComponent
     this.build();
   }
 
-  ngOnChanges(): void {
-    if (!this.picker && !this.field) return; // first build happens in ngAfterViewInit
-    if (this.structuralSig() !== this.sig) this.build();
-    else this.applyValue();
+  ngOnChanges(changes: SimpleChanges): void {
+    if (!this.view) return; // first build happens in ngAfterViewInit
+    if (this.signature() !== this.sig) {
+      this.build();
+    } else {
+      if ('value' in changes) this.view.setValue(this.value ?? null);
+      this.view.update(this.live());
+    }
   }
 
   ngOnDestroy(): void {
-    this.picker?.destroy();
-    this.field?.destroy();
+    this.view?.destroy();
   }
 
   // ControlValueAccessor
-  writeValue(v: WrapperValue): void {
+  writeValue(v: PickerValue): void {
     this.value = v;
-    this.applyValue();
+    this.view?.setValue(v ?? null);
   }
   registerOnChange(fn: (v: WrapperValue) => void): void { this.onCVAChange = fn; }
   registerOnTouched(fn: () => void): void { this.onTouched = fn; }
-
-  private structural(): PickerOptions {
-    return {
-      calendar: this.calendar,
-      mode: this.mode,
-      precision: this.precision,
-      min: this.min,
-      max: this.max,
-      highlightShabbat: this.highlightShabbat,
-      highlightHolidays: this.highlightHolidays,
-      showParasha: this.showParasha,
-      showTooltips: this.showTooltips,
-      diaspora: this.diaspora,
-      displayCalendar: this.displayCalendar,
-      openOnInputClick: this.openOnInputClick,
-      iconOnly: this.iconOnly,
-      allowInput: this.allowInput,
-      time: this.time,
-      seconds: this.seconds,
-      timeFormat: this.timeFormat,
-      timeStyle: this.timeStyle,
-      primaryColor: this.primaryColor,
-      theme: this.theme,
-      size: this.size,
-      compact: this.compact,
-      closeOnSelect: this.closeOnSelect,
-      presets: this.presets,
-      labels: this.labels
-    };
+  setDisabledState(disabled: boolean): void {
+    this.disabled = disabled;
+    this.view?.setDisabled(disabled);
   }
 
-  private structuralSig(): string {
-    return JSON.stringify([this.inline, this.structural(), this.placeholder]);
+  /** Changes when the picker has to be rebuilt (the rest updates in place). */
+  private signature(): string {
+    return JSON.stringify([this.inline, pickOptions(this)]);
+  }
+
+  private live() {
+    return { ...pickLive(this), id: this.inputId };
   }
 
   private emit(r: PickerResult): void {
-    const v: WrapperValue = 'iso' in r ? r.iso : { start: r.start, end: r.end };
+    const v = resultValue(r);
     this.value = v;
     this.valueChange.emit(v);
     this.change.emit(r);
@@ -154,24 +168,22 @@ export class HebrewDatePickerComponent
     this.onTouched();
   }
 
-  private applyValue(): void {
-    if (this.inline) this.picker?.setValue(this.value ?? null);
-    else this.field?.setValue(this.value ?? null);
-  }
-
   private build(): void {
-    if (!this.host) return;
-    this.picker?.destroy();
-    this.picker = null;
-    this.field?.destroy();
-    this.field = null;
-    this.sig = this.structuralSig();
-    const opts = { ...this.structural(), value: this.value, onSelect: (r: PickerResult) => this.emit(r) };
-    if (this.inline) {
-      this.picker = new DatePicker({ ...opts, inline: true }).mount(this.host.nativeElement);
-    } else {
-      this.field = new DateInput({ ...opts, placeholder: this.placeholder }).mount(this.host.nativeElement);
-    }
+    this.view?.destroy();
+    this.sig = this.signature();
+    const opts = {
+      ...pickOptions(this),
+      ...this.live(),
+      value: this.value,
+      onSelect: (r: PickerResult) => this.emit(r),
+      onRangeStart: (start: ISODate) => this.rangeStart.emit(start),
+      onClear: () => this.clear.emit(),
+      onOpen: () => this.open.emit(),
+      onClose: (reason: CloseReason) => this.close.emit(reason)
+    };
+    this.view = this.inline
+      ? new DatePicker(opts).mount(this.host.nativeElement)
+      : new DateInput(opts).mount(this.host.nativeElement);
   }
 }
 

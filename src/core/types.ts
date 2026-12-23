@@ -27,23 +27,44 @@ export type PickerSize = 'sm' | 'md' | 'lg';
 /** Built-in UI language (selects the label preset + default locale). */
 export type Lang = 'he' | 'en';
 
+/** A `lang` option value: a fixed language, or 'auto' to follow the page
+ * (nearest `[lang]`, then `<html lang>`, else Hebrew). */
+export type LangOption = Lang | 'auto';
+
 /** Color theme: 'light' (default), 'dark', or 'auto' (follow the OS/browser). */
 export type Theme = 'light' | 'dark' | 'auto';
 
 /** A date encoded as a local "YYYY-MM-DD" ISO string (no timezone). */
 export type ISODate = string;
 
-/** Parts of a Hebrew date. `month` is the Intl identifier, e.g. "Tishri", "Adar I". */
+/** A date given to a picker. A `Date` stands for the day it shows in local time. */
+export type DateValue = ISODate | Date;
+
+/** A value given to a picker. */
+export type PickerValue = DateValue | { start: DateValue; end: DateValue } | null;
+
+/** A value reported by a wrapper: always ISO strings, `null` when empty. */
+export type ISOValue = ISODate | { start: ISODate; end: ISODate } | null;
+
+/**
+ * What a click does once a range is complete:
+ * - 'adjust'  — in the start calendar it moves the start, in the end calendar the end
+ * - 'restart' — it starts a new range, and the next click completes it
+ */
+export type RangeBehavior = 'adjust' | 'restart';
+
+/** Parts of a Hebrew date. `month` is its identifier, e.g. "Tishri", "Adar I". */
 export interface HebrewParts {
   year: number;
-  /** Intl en-u-ca-hebrew month identifier, e.g. "Nisan", "Adar I", "Adar II". */
+  /** Month identifier: "Tishri", "Heshvan", "Kislev", "Tevet", "Shevat", "Adar" (or
+   * "Adar I" / "Adar II"), "Nisan", "Iyar", "Sivan", "Tamuz", "Av", "Elul". */
   month: string;
   day: number;
 }
 
 /** A Hebrew month descriptor for a specific Hebrew year. */
 export interface HebrewMonth {
-  /** Intl identifier (stable across the year), e.g. "Tishri". */
+  /** Month identifier, e.g. "Tishri". */
   num: string;
   /** Localized long name, e.g. "תשרי". */
   name: string;
@@ -118,6 +139,10 @@ export interface PickerLabels {
   jumpNextYear: string;
   hebrewPreview: string;
   gregorianPreview: string;
+  /** Accessible name of the button that opens the picker (input layer). */
+  openPicker: string;
+  /** Accessible name of the popup itself. */
+  popupTitle: string;
   /** Quick-range preset labels (range-mode sidebar, `presets` option). */
   presetToday: string;
   presetYesterday: string;
@@ -133,7 +158,7 @@ export interface PickerLabels {
 
 /** Options that configure a single picker instance. */
 export interface PickerOptions {
-  /** Default / primary calendar. Default: 'gregorian'. */
+  /** Default / primary calendar. Default: 'hebrew'. */
   calendar?: CalendarType;
   /** Single date or range. Default: 'single'. */
   mode?: SelectionMode;
@@ -141,12 +166,29 @@ export interface PickerOptions {
   precision?: Precision;
   /** Render inline into the host element instead of as a popup. */
   inline?: boolean;
-  /** Initial value(s). ISO string, or {start,end} for range mode. */
-  value?: ISODate | { start: ISODate; end: ISODate } | null;
-  /** Earliest selectable date (ISO). */
+  /** Initial value(s). ISO string or `Date`, or {start,end} of them for range mode. */
+  value?: PickerValue;
+  /** Earliest selectable date (ISO). Day-level: a time part is ignored. */
   min?: ISODate | null;
-  /** Latest selectable date (ISO). */
+  /** Latest selectable date (ISO). Day-level: a time part is ignored. */
   max?: ISODate | null;
+  /**
+   * Days that can't be picked: ISO dates and / or { start, end } spans. A range may
+   * still pass over them — only its two ends have to be free.
+   */
+  disabledDates?: Array<ISODate | { start: ISODate; end: ISODate }>;
+  /**
+   * Whether a day can't be picked, e.g. `(iso) => parseISO(iso).getDay() === 6`.
+   * At month / year precision it is asked about the first day of the month / year.
+   */
+  isDateDisabled?: (iso: ISODate) => boolean;
+  /** Show the value but don't let the user change it. Default false. */
+  disabled?: boolean;
+  /**
+   * Like `disabled`, but the field can still be focused, read and copied from, and
+   * an inline calendar can still be browsed. Default false.
+   */
+  readonly?: boolean;
   /** Highlight Saturdays (Shabbat). Default: from global config. */
   highlightShabbat?: boolean;
   /** Mark Jewish holidays (religious only — never State holidays). Default: from global config. */
@@ -155,8 +197,8 @@ export interface PickerOptions {
   showParasha?: boolean;
   /**
    * Show the leading/trailing days of the previous and next month (greyed, but
-   * still selectable). When off (default), those cells are blank and the grid
-   * shows only the rows it needs (5 normally, 6 for months that overflow).
+   * still selectable). Default true. When off, those cells are blank. Either way
+   * the grid shows only the rows it needs (5, or 6 for months that overflow).
    */
   outsideDays?: boolean;
   /**
@@ -180,8 +222,14 @@ export interface PickerOptions {
   timeFormat?: TimeFormat;
   /** Time picker style: 'normal' (dropdowns) or 'mobile' (analog clock). Default 'normal'. */
   timeStyle?: TimeStyle;
-  /** Built-in UI language ('he' default | 'en'). Selects labels + default locale; `labels`/`locale` still override. */
-  lang?: Lang;
+  /**
+   * UI language: 'he' (default), 'en', or 'auto' to follow the page's language
+   * (also when it changes at runtime). Selects labels, direction and the default
+   * locale; `labels` / `locale` still override.
+   */
+  lang?: LangOption;
+  /** BCP-47 locale for month names + previews. Default: from `lang` / global config. */
+  locale?: string;
   /** Round (circular) day cells instead of square. Default false. */
   rounded?: boolean;
   /**
@@ -208,8 +256,23 @@ export interface PickerOptions {
    * customize the items. Default false.
    */
   presets?: boolean | RangePreset[];
+  /** Range mode: what a click does once the range is complete. Default 'adjust'. */
+  rangeBehavior?: RangeBehavior;
+  /**
+   * Range mode: also report a range that has only one end so far, as
+   * `{ start, end: '' }`. Default false — a range is reported when it is complete;
+   * use `onRangeStart` to know about the first click.
+   */
+  emitPartial?: boolean;
+  /**
+   * Range mode: closing the popup (or pressing OK) after picking only one day takes
+   * that day as both ends. Default false — the unfinished range is dropped. Esc
+   * always drops it.
+   */
+  singleDayRange?: boolean;
   /** Input-field layer only (DateInput / wrappers): does clicking the input open the
-   * picker? Honored for a Gregorian display (Hebrew always opens). Default true. */
+   * picker? Honored for a Gregorian display (Hebrew always opens). When off, the
+   * calendar icon (or ↓ in the field) opens it. Default true. */
   openOnInputClick?: boolean;
   /**
    * Input-field layer only: render just a calendar-icon button instead of a text
@@ -222,14 +285,14 @@ export interface PickerOptions {
    * effect for a Gregorian display in single day mode (Hebrew/range/month/year
    * are never typeable). Default true. When on, clicking the field opens the
    * picker with the caret ready AND positions the calendar so the field stays
-   * visible (the calendar may overflow the viewport — scroll to see the rest).
+   * visible (scroll to see the rest of the calendar).
    * When off, the field is click-to-open only.
    */
   allowInput?: boolean;
   /**
-   * Popup only (advanced, set automatically by the input layer): position the
-   * panel fully above/below the anchor and let it overflow the viewport so the
-   * anchor (a typeable input) is never covered. Default false.
+   * Popup only (advanced, set automatically by the input layer): prefer opening
+   * below the anchor so a typeable input stays in view above the calendar.
+   * Default false.
    */
   keepAnchorVisible?: boolean;
   /**
@@ -238,13 +301,53 @@ export interface PickerOptions {
    * the anchor — e.g. a typeable input whose caret must stay put. Default true.
    */
   autoFocus?: boolean;
+  /**
+   * Popup only: element (or a selector of one) the panel is appended to. Default:
+   * the modal dialog around the anchor when there is one, otherwise `document.body`.
+   */
+  appendTo?: HTMLElement | string | null;
+  /** Popup only: its z-index. Default 9999, or the `--hdp-z-index` CSS variable. */
+  zIndex?: number | null;
   /** Override any visible label. */
   labels?: Partial<PickerLabels>;
   /** Called whenever a value is committed. */
   onSelect?: (result: PickerResult) => void;
-  /** Called when the popup closes (popup mode only). */
-  onClose?: () => void;
+  /** Range mode: called when the first day of a new range is picked. */
+  onRangeStart?: (start: ISODate) => void;
+  /** Called when the user empties the value (after `onSelect`). */
+  onClear?: () => void;
+  /** Called when the popup opens (popup mode only). */
+  onOpen?: () => void;
+  /** Called when the popup closes (popup mode only), with what closed it. */
+  onClose?: (reason: CloseReason) => void;
 }
+
+/** The input field's own attributes (DateInput / wrappers in field mode). */
+export interface FieldOptions {
+  /** Placeholder shown when empty. */
+  placeholder?: string;
+  /** `name` of the field. A form submits the text as shown, not the ISO value. */
+  name?: string;
+  /** `id` of the field, for `<label for>`. */
+  id?: string;
+  /** `autocomplete` of the field. Default 'off'. */
+  autocomplete?: string;
+  /** Whether a form needs a value. */
+  required?: boolean;
+  /** Any other attribute of the field, e.g. `{ 'aria-describedby': 'hint' }`. */
+  inputAttrs?: Record<string, string | number | boolean | null | undefined>;
+}
+
+/** Options that `update()` changes in place, without closing an open popup. */
+export type LiveOptions = FieldOptions &
+  Pick<
+    PickerOptions,
+    'disabled' | 'readonly' | 'presets' | 'disabledDates' | 'isDateDisabled' | 'appendTo' | 'zIndex'
+  >;
+
+/** What closed a popup: a pick / OK / Clear, Esc, Tab past the last control,
+ * focus or a click elsewhere, or a programmatic `close()`. */
+export type CloseReason = 'select' | 'escape' | 'tab' | 'outside' | 'api';
 
 /** Global defaults applied to every picker unless overridden per-instance. */
 export interface GlobalConfig {
@@ -253,7 +356,7 @@ export interface GlobalConfig {
   highlightHolidays: boolean;
   showParasha: boolean;
   showTooltips: boolean;
-  /** Show previous/next month days in the grid (greyed, selectable). Default false. */
+  /** Show previous/next month days in the grid (greyed, selectable). Default true. */
   outsideDays: boolean;
   /** Diaspora custom (2-day Yom Tov + Diaspora parashot). Default false. */
   diaspora: boolean;
@@ -267,8 +370,8 @@ export interface GlobalConfig {
   timeFormat: TimeFormat;
   /** Default time picker style. Default 'normal'. */
   timeStyle: TimeStyle;
-  /** Built-in UI language. Default 'he'. */
-  lang: Lang;
+  /** UI language ('auto' follows the page). Default 'he'. */
+  lang: LangOption;
   /** Round (circular) day cells by default. Default false. */
   rounded: boolean;
   /** Draw a border around the header nav/pills by default. Default true. */
@@ -281,6 +384,14 @@ export interface GlobalConfig {
   compact: boolean;
   /** Close popup on pick. Default true. */
   closeOnSelect: boolean;
+  /** Range mode: what a click does once the range is complete. Default 'adjust'. */
+  rangeBehavior: RangeBehavior;
+  /** Range mode: report half a range too. Default false. */
+  emitPartial: boolean;
+  /** Range mode: one picked day counts as a whole range. Default false. */
+  singleDayRange: boolean;
+  /** z-index of the popups. Default: 9999 / the `--hdp-z-index` CSS variable. */
+  zIndex: number | null;
   /** BCP-47 locale used for Gregorian month names + previews. Default 'he-IL'. */
   locale: string;
   labels: PickerLabels;

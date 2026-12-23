@@ -1,0 +1,11 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "declarationMap": false,
+    "sourceMap": false,
+    "baseUrl": ".",
+    "paths": { "@simplix-systems/hebrew-date-picker": ["src/core/index.ts"] }
+  },
+  "include": ["src/svelte"],
+  "exclude": ["node_modules", "dist"]
+}
