@@ -7,8 +7,9 @@ name: Publish to npm
 #  2. AUTO: bump the "version" in package.json and push to main — this publishes
 #     it (and does nothing if that version is already on npm).
 #
-# One-time setup: add an npm "Automation" access token as the repo secret
-# NPM_TOKEN (Settings → Secrets and variables → Actions → New repository secret).
+# No npm token is used. npm trusts this workflow (Trusted Publishing): on
+# npmjs.com → package Settings → Trusted publishing, this repository and the
+# file name `publish-npm.yml` are registered, with "Allow npm publish" on.
 
 on:
   workflow_dispatch:
@@ -27,12 +28,11 @@ concurrency:
 
 permissions:
   contents: write
+  id-token: write # lets npm verify this workflow
 
 jobs:
   publish:
     runs-on: ubuntu-latest
-    env:
-      NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -40,7 +40,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '24' # Trusted Publishing needs npm 11.5.1+
           registry-url: 'https://registry.npmjs.org'
 
       # Bump on the fresh (clean) checkout, BEFORE install — `npm version`
@@ -67,16 +67,13 @@ jobs:
           fi
 
       - name: Publish
-        if: steps.v.outputs.exists == 'no' && env.NPM_TOKEN != ''
+        if: steps.v.outputs.exists == 'no'
         run: |
-          echo "npm registry: $(npm config get registry)"
-          echo "authenticated as: $(npm whoami 2>/dev/null || echo '(whoami unavailable — automation token)')"
+          echo "npm $(npm --version)"
           npm publish --access public
-        env:
-          NODE_AUTH_TOKEN: ${{ env.NPM_TOKEN }}
 
       - name: Notify the Filament plugin to rebuild (optional)
-        if: steps.v.outputs.exists == 'no' && env.NPM_TOKEN != '' && env.SYNC_TOKEN != ''
+        if: steps.v.outputs.exists == 'no' && env.SYNC_TOKEN != ''
         run: |
           curl -s -X POST \
             -H "Authorization: Bearer $SYNC_TOKEN" \
@@ -88,9 +85,7 @@ jobs:
 
       - name: Summary
         run: |
-          if [ -z "$NPM_TOKEN" ]; then
-            echo "⚠️ NPM_TOKEN secret is not set — skipped publishing. Add it in Settings → Secrets → Actions." >> "$GITHUB_STEP_SUMMARY"
-          elif [ "${{ steps.v.outputs.exists }}" = "no" ]; then
+          if [ "${{ steps.v.outputs.exists }}" = "no" ]; then
             echo "✅ Published @simplix-systems/hebrew-date-picker@${{ steps.v.outputs.version }}" >> "$GITHUB_STEP_SUMMARY"
           else
             echo "ℹ️ Version ${{ steps.v.outputs.version }} is already on npm — nothing to publish." >> "$GITHUB_STEP_SUMMARY"
