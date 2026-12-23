@@ -12,12 +12,13 @@ import {
   ChangeDetectionStrategy,
   type OnChanges,
   type OnDestroy,
+  type SimpleChanges,
   type AfterViewInit
 } from '@angular/core';
 import { NG_VALUE_ACCESSOR, type ControlValueAccessor } from '@angular/forms';
 import { DatePicker } from '../core/picker';
 import { DateInput } from '../core/date-input';
-import { pickOptions, resultValue, type WrapperOptions, type WrapperValue } from '../shared/bind';
+import { pickLive, pickOptions, resultValue, type WrapperOptions, type WrapperValue } from '../shared/bind';
 import type {
   CalendarType,
   SelectionMode,
@@ -29,7 +30,12 @@ import type {
   PickerSize,
   PickerResult,
   PickerLabels,
+  PickerOptions,
+  PickerValue,
+  RangeBehavior,
   RangePreset,
+  FieldOptions,
+  CloseReason,
   ISODate
 } from '../core/types';
 
@@ -53,12 +59,13 @@ export class HebrewDatePickerComponent
 {
   @ViewChild('host', { static: true }) host!: ElementRef<HTMLElement>;
 
-  @Input() value: WrapperValue = null;
+  @Input() value: PickerValue = null;
   @Input() calendar?: CalendarType;
   @Input() mode: SelectionMode = 'single';
   @Input() precision: Precision = 'day';
   @Input() inline = false;
   @Input() disabled = false;
+  @Input() readonly = false;
   @Input() displayCalendar?: CalendarType;
   @Input() openOnInputClick?: boolean;
   @Input() iconOnly?: boolean;
@@ -66,6 +73,8 @@ export class HebrewDatePickerComponent
   @Input() placeholder = '';
   @Input() min: ISODate | null = null;
   @Input() max: ISODate | null = null;
+  @Input() disabledDates?: PickerOptions['disabledDates'];
+  @Input() isDateDisabled?: PickerOptions['isDateDisabled'];
   @Input() highlightShabbat?: boolean;
   @Input() highlightHolidays?: boolean;
   @Input() showParasha?: boolean;
@@ -87,9 +96,24 @@ export class HebrewDatePickerComponent
   @Input() showTooltips?: boolean;
   @Input() presets?: boolean | RangePreset[];
   @Input() labels?: Partial<PickerLabels>;
+  @Input() rangeBehavior?: RangeBehavior;
+  @Input() emitPartial?: boolean;
+  @Input() singleDayRange?: boolean;
+  @Input() appendTo?: PickerOptions['appendTo'];
+  @Input() zIndex?: number;
+  @Input() name?: string;
+  /** `id` of the input field. (`id` would also stay on this component's element.) */
+  @Input() inputId?: string;
+  @Input() autocomplete?: string;
+  @Input() required?: boolean;
+  @Input() inputAttrs?: FieldOptions['inputAttrs'];
 
   @Output() valueChange = new EventEmitter<WrapperValue>();
   @Output() change = new EventEmitter<PickerResult>();
+  @Output() rangeStart = new EventEmitter<ISODate>();
+  @Output() clear = new EventEmitter<void>();
+  @Output() open = new EventEmitter<void>();
+  @Output() close = new EventEmitter<CloseReason>();
 
   private view: DatePicker | DateInput | null = null;
   private sig = '';
@@ -100,13 +124,13 @@ export class HebrewDatePickerComponent
     this.build();
   }
 
-  ngOnChanges(): void {
+  ngOnChanges(changes: SimpleChanges): void {
     if (!this.view) return; // first build happens in ngAfterViewInit
     if (this.signature() !== this.sig) {
       this.build();
     } else {
-      this.view.setValue(this.value ?? null);
-      this.view.setDisabled(this.disabled);
+      if ('value' in changes) this.view.setValue(this.value ?? null);
+      this.view.update(this.live());
     }
   }
 
@@ -115,7 +139,7 @@ export class HebrewDatePickerComponent
   }
 
   // ControlValueAccessor
-  writeValue(v: WrapperValue): void {
+  writeValue(v: PickerValue): void {
     this.value = v;
     this.view?.setValue(v ?? null);
   }
@@ -126,9 +150,13 @@ export class HebrewDatePickerComponent
     this.view?.setDisabled(disabled);
   }
 
-  /** Changes when the picker has to be rebuilt (not for the value / `disabled`). */
+  /** Changes when the picker has to be rebuilt (the rest updates in place). */
   private signature(): string {
-    return JSON.stringify([this.inline, pickOptions(this), this.placeholder]);
+    return JSON.stringify([this.inline, pickOptions(this)]);
+  }
+
+  private live() {
+    return { ...pickLive(this), id: this.inputId };
   }
 
   private emit(r: PickerResult): void {
@@ -145,13 +173,17 @@ export class HebrewDatePickerComponent
     this.sig = this.signature();
     const opts = {
       ...pickOptions(this),
-      disabled: this.disabled,
+      ...this.live(),
       value: this.value,
-      onSelect: (r: PickerResult) => this.emit(r)
+      onSelect: (r: PickerResult) => this.emit(r),
+      onRangeStart: (start: ISODate) => this.rangeStart.emit(start),
+      onClear: () => this.clear.emit(),
+      onOpen: () => this.open.emit(),
+      onClose: (reason: CloseReason) => this.close.emit(reason)
     };
     this.view = this.inline
       ? new DatePicker(opts).mount(this.host.nativeElement)
-      : new DateInput({ ...opts, placeholder: this.placeholder }).mount(this.host.nativeElement);
+      : new DateInput(opts).mount(this.host.nativeElement);
   }
 }
 

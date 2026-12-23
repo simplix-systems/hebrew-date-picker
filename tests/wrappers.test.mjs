@@ -84,7 +84,7 @@ function mountVue(props, initial = null) {
 }
 
 test('Vue: a v-model echo does not move the calendars of a range', async () => {
-  const { host, value } = mountVue({ ...G, mode: 'range', inline: true });
+  const { host, value } = mountVue({ ...G, mode: 'range', inline: true, emitPartial: true });
   const titles = () => [...host.querySelectorAll('.hdp-title')].map((t) => t.textContent).join();
   const before = titles();
   const right = [...host.querySelectorAll('.hdp-cal')[1].querySelectorAll('.hdp-cell:not(.is-outside)')];
@@ -109,6 +109,85 @@ test('Vue: typing survives the v-model echo', async () => {
   await nextTick();
   assert.equal(value.value, '2026-06-10');
   assert.equal(input.value, '10/06/2026');
+});
+
+test('Vue: clearing gives null, for a day and for a range', async () => {
+  for (const [mode, initial] of [['single', '2026-06-10'], ['range', { start: '2026-06-10', end: '2026-06-20' }]]) {
+    const { host, value } = mountVue({ ...G, mode }, initial);
+    host.querySelector('.hdp-clear').click();
+    await nextTick();
+    assert.strictEqual(value.value, null, mode);
+  }
+});
+
+test('Vue: one update for a whole range, and the events around it', async () => {
+  const log = [];
+  const on = (name) => (...a) => log.push([name, ...a]);
+  const { host } = mountVue({
+    ...G, mode: 'range', rangeBehavior: 'restart', onChange: on('change'), onOpen: on('open'), onClose: on('close'),
+    onClear: on('clear'), onRangeStart: on('start')
+  }, { start: '2026-06-10', end: '2026-06-10' });
+  host.querySelector('.hdp-input').click();
+  day(popups()[0], '2026-06-12').click();
+  await nextTick();
+  day(popups()[0], '2026-06-15').click();
+  await nextTick();
+  host.querySelector('.hdp-clear').click();
+  assert.deepEqual(log.map(([name, a]) => (name === 'change' ? [name, a.start, a.end] : [name, a])), [
+    ['open', undefined], ['start', '2026-06-12'], ['change', '2026-06-12', '2026-06-15'], ['close', 'select'],
+    ['change', '', ''], ['clear', undefined]
+  ]);
+});
+
+test('Vue: a preset with the same label and another range is taken, in an open popup', async () => {
+  const preset = (iso) => [{ label: 'x', range: () => ({ start: iso, end: iso }) }];
+  const { host, extra, value } = mountVue({ ...G, mode: 'range', presets: preset('2026-06-01') });
+  host.querySelector('.hdp-input').click();
+  const panel = popups()[0];
+  extra.value = { presets: preset('2026-06-05') };
+  await nextTick();
+  assert.equal(popups()[0], panel);
+  panel.querySelector('.hdp-preset').click();
+  assert.deepEqual({ ...value.value }, { start: '2026-06-05', end: '2026-06-05' });
+});
+
+test('Vue: aria-* and id go to the input, class and data-* stay around it, all in place', async () => {
+  const { host, extra } = mountVue({ ...G, id: 'when', 'aria-label': 'Date', class: 'wide', 'data-t': '1' });
+  const [root, input] = [host.firstElementChild, host.querySelector('.hdp-input')];
+  assert.deepEqual([input.id, input.getAttribute('aria-label')], ['when', 'Date']);
+  assert.deepEqual([root.className, root.dataset.t, root.id, root.hasAttribute('aria-label')], ['hdp-input-host wide', '1', '', false]);
+  input.click();
+  extra.value = { 'aria-label': 'Other', placeholder: '?', readonly: false };
+  await nextTick();
+  await nextTick();
+  assert.deepEqual([input.getAttribute('aria-label'), input.placeholder], ['Other', '?']);
+  assert.equal(host.querySelector('.hdp-input'), input);
+  assert.equal(popups().length, 1);
+});
+
+test('Vue: a Date model is accepted', () => {
+  assert.equal(mountVue(G, new Date(2026, 5, 10, 0, 30)).host.querySelector('.hdp-input').value, '10/06/2026');
+});
+
+test('React: inline functions and attributes change in place; clearing gives null', () => {
+  const seen = [];
+  const el = (iso, extra) => React.createElement(ReactPicker, {
+    ...G, mode: 'range', value: { start: '2026-06-10', end: '2026-06-12' }, onChange: (v) => seen.push(v),
+    presets: [{ label: 'x', range: () => ({ start: iso, end: iso }) }], isDateDisabled: (d) => d === iso, 'aria-label': iso, ...extra
+  });
+  const { host, render } = renderReact(el('2026-06-01'));
+  const input = host.querySelector('.hdp-input');
+  act(() => input.click());
+  render(el('2026-06-05'));
+  assert.equal(popups().length, 1);
+  assert.equal(input.getAttribute('aria-label'), '2026-06-05');
+  assert.ok(day(popups()[0], '2026-06-05').classList.contains('is-disabled'));
+  assert.equal(popups()[0].querySelector('.hdp-preset').disabled, true, 'its only day is blocked');
+  render(el('2026-06-05', { readonly: true }));
+  assert.equal(popups().length, 0);
+  render(el('2026-06-05'));
+  act(() => host.querySelector('.hdp-clear').click());
+  assert.deepEqual(seen, [null]);
 });
 
 // ===== Web Component =====
@@ -142,4 +221,25 @@ test('Web Component: inline="false" / icon-only render a field; ranges as JSON',
   range.setAttribute('disabled', '');
   assert.equal(range.querySelector('.hdp-input').disabled, true);
   assert.ok(wc('icon-only').querySelector('.hdp-icon-btn'));
+});
+
+test('Web Component: field attributes, properties, and events that do not bubble', () => {
+  const el = wc('inline="false" calendar="gregorian" display-calendar="gregorian" mode="range" name="n" input-id="i" aria-label="A" readonly disabled-dates="2026-06-10, 2026-06-11" z-index="7"');
+  const input = el.querySelector('.hdp-input');
+  assert.deepEqual([input.name, input.id, input.getAttribute('aria-label'), input.readOnly], ['n', 'i', 'A', true]);
+  el.removeAttribute('readonly');
+  assert.equal(el.querySelector('.hdp-input'), input, 'not rebuilt');
+  el.presets = [{ label: 'x', range: { start: '2026-06-10', end: '2026-06-12' } }];
+  const log = [];
+  for (const type of ['open', 'close', 'clear', 'range-start']) {
+    el.addEventListener(type, (e) => log.push([type, e.detail]));
+    el.parentElement.addEventListener(type, () => log.push('bubbled'));
+  }
+  input.click();
+  assert.equal(popups()[0].style.getPropertyValue('--hdp-z-index'), '7');
+  popups()[0].querySelector('.hdp-preset').click();
+  assert.deepEqual({ ...el.value }, { start: '2026-06-12', end: '2026-06-12' }, 'blocked days are cut off');
+  el.querySelector('.hdp-clear').click();
+  assert.strictEqual(el.value, null);
+  assert.deepEqual(log, [['open', null], ['close', 'select'], ['clear', null]]);
 });

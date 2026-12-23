@@ -30,6 +30,7 @@ export const DEFAULT_LABELS: PickerLabels = {
   hebrewPreview: 'עברי',
   gregorianPreview: 'לועזי',
   openPicker: 'פתיחת לוח השנה',
+  popupTitle: 'לוח שנה',
   presetToday: 'היום',
   presetYesterday: 'אתמול',
   presetLast7Days: '7 הימים האחרונים',
@@ -62,6 +63,7 @@ export const DEFAULT_LABELS_EN: PickerLabels = {
   hebrewPreview: 'Hebrew',
   gregorianPreview: 'Gregorian',
   openPicker: 'Open the calendar',
+  popupTitle: 'Calendar',
   presetToday: 'Today',
   presetYesterday: 'Yesterday',
   presetLast7Days: 'Last 7 days',
@@ -104,6 +106,10 @@ function defaultSettings(): Settings {
     size: 'md',
     compact: false,
     closeOnSelect: true,
+    rangeBehavior: 'adjust',
+    emitPartial: false,
+    singleDayRange: false,
+    zIndex: null,
     locale: 'he-IL'
   };
 }

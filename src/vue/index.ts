@@ -1,8 +1,8 @@
 // Vue 3 wrapper (works in Nuxt 3 — import client-side or via a plugin).
-import { defineComponent, h, ref, onMounted, onBeforeUnmount, watch, type PropType } from 'vue';
+import { defineComponent, h, ref, onMounted, onBeforeUnmount, onUpdated, watch, type PropType } from 'vue';
 import { DatePicker } from '../core/picker';
 import { DateInput } from '../core/date-input';
-import { pickOptions, resultValue, type WrapperValue } from '../shared/bind';
+import { ariaAttrs, pickLive, pickOptions, resultValue, type WrapperValue } from '../shared/bind';
 import type {
   CalendarType,
   SelectionMode,
@@ -14,7 +14,12 @@ import type {
   PickerSize,
   PickerResult,
   PickerLabels,
+  PickerOptions,
+  PickerValue,
+  RangeBehavior,
   RangePreset,
+  FieldOptions,
+  CloseReason,
   ISODate
 } from '../core/types';
 
@@ -24,15 +29,19 @@ const optionalBoolean = { type: Boolean, default: undefined };
 
 export const HebrewDatePicker = defineComponent({
   name: 'HebrewDatePicker',
+  inheritAttrs: false, // aria-* goes to the field; see render
   props: {
-    modelValue: { type: [String, Object] as PropType<WrapperValue>, default: null },
+    modelValue: { type: [String, Object, Date] as PropType<PickerValue>, default: null },
     calendar: { type: String as PropType<CalendarType>, default: undefined },
     mode: { type: String as PropType<SelectionMode>, default: 'single' },
     precision: { type: String as PropType<Precision>, default: 'day' },
     inline: { type: Boolean, default: false },
     disabled: { type: Boolean, default: false },
+    readonly: { type: Boolean, default: false },
     min: { type: String as PropType<ISODate>, default: null },
     max: { type: String as PropType<ISODate>, default: null },
+    disabledDates: { type: Array as PropType<PickerOptions['disabledDates']>, default: undefined },
+    isDateDisabled: { type: Function as PropType<PickerOptions['isDateDisabled']>, default: undefined },
     highlightShabbat: optionalBoolean,
     highlightHolidays: optionalBoolean,
     showParasha: optionalBoolean,
@@ -56,15 +65,30 @@ export const HebrewDatePicker = defineComponent({
     size: { type: String as PropType<PickerSize>, default: undefined },
     compact: optionalBoolean,
     closeOnSelect: optionalBoolean,
+    rangeBehavior: { type: String as PropType<RangeBehavior>, default: undefined },
+    emitPartial: optionalBoolean,
+    singleDayRange: optionalBoolean,
     presets: { type: [Boolean, Array] as PropType<boolean | RangePreset[]>, default: undefined },
     labels: { type: Object as PropType<Partial<PickerLabels>>, default: undefined },
-    placeholder: { type: String, default: '' }
+    // null = any type: an element is not a plain object
+    appendTo: { type: null as unknown as PropType<PickerOptions['appendTo']>, default: undefined },
+    zIndex: { type: Number, default: undefined },
+    placeholder: { type: String, default: '' },
+    name: { type: String, default: undefined },
+    id: { type: String, default: undefined },
+    autocomplete: { type: String, default: undefined },
+    required: { type: Boolean, default: false },
+    inputAttrs: { type: Object as PropType<FieldOptions['inputAttrs']>, default: undefined }
   },
   emits: {
     'update:modelValue': (_value: WrapperValue) => true,
-    change: (_result: PickerResult) => true
+    change: (_result: PickerResult) => true,
+    rangeStart: (_start: ISODate) => true,
+    clear: () => true,
+    open: () => true,
+    close: (_reason: CloseReason) => true
   },
-  setup(props, { emit }) {
+  setup(props, { emit, attrs }) {
     const hostRef = ref<HTMLElement | null>(null);
     let view: DatePicker | DateInput | null = null;
 
@@ -73,24 +97,47 @@ export const HebrewDatePicker = defineComponent({
       emit('change', r);
     };
 
+    const live = () => ({ ...pickLive(props), inputAttrs: { ...ariaAttrs(attrs), ...props.inputAttrs } });
+
     const build = () => {
       if (!hostRef.value) return;
       view?.destroy();
-      const opts = { ...pickOptions(props), disabled: props.disabled, value: props.modelValue, onSelect };
+      const opts = {
+        ...pickOptions(props),
+        ...live(),
+        value: props.modelValue,
+        onSelect,
+        onRangeStart: (start: ISODate) => emit('rangeStart', start),
+        onClear: () => emit('clear'),
+        onOpen: () => emit('open'),
+        onClose: (reason: CloseReason) => emit('close', reason)
+      };
       view = props.inline
         ? new DatePicker(opts).mount(hostRef.value)
-        : new DateInput({ ...opts, placeholder: props.placeholder }).mount(hostRef.value);
+        : new DateInput(opts).mount(hostRef.value);
     };
 
     onMounted(build);
     onBeforeUnmount(() => view?.destroy());
-    // Rebuild only when an option changes. The value and `disabled` update in
-    // place, so typing and an open calendar survive.
-    watch(() => JSON.stringify([props.inline, pickOptions(props), props.placeholder]), build);
+    // Rebuild only when a plain option changes. The rest updates in place, so typing
+    // and an open calendar survive.
+    watch(() => JSON.stringify([props.inline, pickOptions(props)]), build);
+    watch(() => Object.values(pickLive(props)), () => view?.update(live()), { deep: true });
     watch(() => props.modelValue, (v) => view?.setValue(v ?? null), { deep: true });
-    watch(() => props.disabled, (off) => view?.setDisabled(off));
+    // Attributes aren't reactive; a change of them re-renders the component.
+    let aria = JSON.stringify(ariaAttrs(attrs));
+    onUpdated(() => {
+      const now = JSON.stringify(ariaAttrs(attrs));
+      if (now === aria) return;
+      aria = now;
+      view?.update(live());
+    });
 
-    return () => h('div', { ref: hostRef, class: props.inline ? 'hdp-host' : 'hdp-input-host' });
+    return () => {
+      const rest = Object.fromEntries(Object.entries(attrs).filter(([k]) => props.inline || !k.startsWith('aria-')));
+      if (props.inline && props.id) rest.id = props.id;
+      return h('div', { ref: hostRef, ...rest, class: [props.inline ? 'hdp-host' : 'hdp-input-host', attrs.class] });
+    };
   }
 });
 

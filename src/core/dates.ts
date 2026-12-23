@@ -1,6 +1,6 @@
 // dates.ts - Gregorian helpers + ISO <-> Date conversion.
 import { getGlobalConfig } from './config';
-import type { ISODate } from './types';
+import type { ISODate, PickerOptions } from './types';
 
 function pad(n: number): string {
   return String(n).padStart(2, '0');
@@ -109,6 +109,19 @@ export function isOutOfRange(
   const lo = splitDateTime(min).date;
   const hi = splitDateTime(max).date;
   return (!!lo && compareISO(last, lo) < 0) || (!!hi && compareISO(first, hi) > 0);
+}
+
+/** Whether [first, last] (one day: pass it twice) is blocked by the app's own rules. */
+export function isBlocked(
+  first: ISODate,
+  last: ISODate,
+  rules: Pick<PickerOptions, 'disabledDates' | 'isDateDisabled'>
+): boolean {
+  if (rules.isDateDisabled?.(first)) return true;
+  return !!rules.disabledDates?.some((d) => {
+    const [from, to] = typeof d === 'string' ? [d, d] : [d.start, d.end];
+    return compareISO(from, first) <= 0 && compareISO(last, to) <= 0;
+  });
 }
 
 /** Compare two ISO dates: -1, 0, 1. Empty strings sort first. Numeric-aware,

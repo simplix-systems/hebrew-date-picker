@@ -3,7 +3,9 @@
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { document, window, hostEl, reset, popups, key, press, day, tick } from './_dom.mjs';
-import { DatePicker, setGlobalConfig, resetGlobalConfig } from '../lib-cjs/core/index.js';
+import {
+  DatePicker, setGlobalConfig, resetGlobalConfig, parseISO, toISO, gregToHebParts, getMonthsForYear
+} from '../lib-cjs/core/index.js';
 
 const G = { calendar: 'gregorian' };
 let live = [];
@@ -18,7 +20,9 @@ function setup(opts, how = 'mount') {
   const host = hostEl();
   const picks = [];
   const closed = [];
+  const starts = [];
   const picker = new DatePicker({
+    onRangeStart: (iso) => starts.push(iso),
     ...opts,
     onSelect: (r) => picks.push('iso' in r ? r.iso : [r.start, r.end]),
     onClose: (reason) => closed.push(reason)
@@ -26,7 +30,7 @@ function setup(opts, how = 'mount') {
   live.push(picker);
   if (how === 'mount') picker.mount(host);
   else if (how === 'open') picker.open(host);
-  return { host, picker, picks, closed, root: how === 'mount' ? host : document.body };
+  return { host, picker, picks, closed, starts, root: how === 'mount' ? host : document.body };
 }
 const title = (root, i = 0) => root.querySelectorAll('.hdp-title')[i].textContent;
 const primary = (root) => root.querySelector('.hdp-btn-primary');
@@ -281,6 +285,208 @@ test('range at month precision shades the months between the endpoints', () => {
   const cal = host.querySelector('.hdp-cal');
   assert.equal(cal.querySelectorAll('.hdp-mycell.is-in-range').length, 2);
   assert.equal(cal.querySelectorAll('.hdp-mycell.is-selected').length, 2);
+});
+
+const RANGE = { ...G, mode: 'range', value: { start: '2026-06-10', end: '2026-06-20' } };
+const EMPTY = { ...G, mode: 'range', min: '2026-06-01', max: '2026-06-30' };
+
+test("rangeBehavior 'restart': the first click starts over, the second completes and closes", () => {
+  const { picks, closed, starts } = setup({ ...RANGE, rangeBehavior: 'restart' }, 'open');
+  day(document.body, '2026-06-12').click();
+  assert.deepEqual([picks, closed, starts], [[], [], ['2026-06-12']], 'nothing is reported yet');
+  assert.equal(document.querySelectorAll('.is-in-range').length, 0, 'the old range is unmarked');
+  day(document.body, '2026-06-16', 1).click();
+  assert.deepEqual(picks, [['2026-06-12', '2026-06-16']], 'one report for the whole range');
+  assert.deepEqual(closed, ['select']);
+});
+
+test("rangeBehavior 'restart' can be the app's default, and starts over on an inline picker too", () => {
+  setGlobalConfig({ rangeBehavior: 'restart' });
+  const { host, picks } = setup(RANGE);
+  for (const iso of ['2026-06-12', '2026-06-14', '2026-06-02', '2026-06-04']) day(host, iso).click();
+  assert.deepEqual(picks, [['2026-06-12', '2026-06-14'], ['2026-06-02', '2026-06-04']]);
+});
+
+test('half a range is reported only with emitPartial', () => {
+  const quiet = setup(EMPTY);
+  day(quiet.host, '2026-06-12').click();
+  assert.deepEqual([quiet.picks, quiet.starts], [[], ['2026-06-12']]);
+  assert.equal(primary(quiet.host).disabled, true, 'OK waits for the second day');
+  assert.match(quiet.host.querySelector('.hdp-range-hint').textContent, /2026-06-12.*…/);
+  day(quiet.host, '2026-06-14').click();
+  assert.equal(primary(quiet.host).disabled, false);
+  assert.deepEqual(quiet.picks, [['2026-06-12', '2026-06-14']]);
+  const loud = setup({ ...EMPTY, emitPartial: true });
+  day(loud.host, '2026-06-12').click();
+  assert.deepEqual(loud.picks, [['2026-06-12', '']]);
+});
+
+test('an unfinished range is dropped on closing; singleDayRange takes the day as both ends', () => {
+  const { host, picker, picks } = setup({ ...RANGE, rangeBehavior: 'restart' }, 'open');
+  day(document.body, '2026-06-12').click();
+  press(document.body);
+  assert.deepEqual(picks, []);
+  assert.deepEqual(picker.getValue(), { start: '2026-06-10', end: '2026-06-20', type: 'gregorian' });
+  picker.open(host);
+  assert.equal(day(document.body, '2026-06-20').classList.contains('is-range-end'), true, 'the real value is back');
+  picker.close();
+
+  const one = setup({ ...EMPTY, singleDayRange: true }, 'open');
+  day(document.body, '2026-06-12').click();
+  press(document.body);
+  assert.deepEqual(one.picks, [['2026-06-12', '2026-06-12']]);
+  one.picker.setValue(null);
+  one.picker.open(one.host);
+  day(document.body, '2026-06-14').click();
+  key(document.body, 'Escape');
+  assert.equal(one.picks.length, 1, 'Esc cancels');
+});
+
+test('OK does not repeat what a click has just reported', () => {
+  const range = setup({ ...RANGE, closeOnSelect: false }, 'open');
+  day(document.body, '2026-06-12').click();
+  primary(document.body).click();
+  assert.deepEqual(range.picks, [['2026-06-12', '2026-06-20']]);
+  assert.deepEqual(range.closed, ['select']);
+  const time = setup({ ...G, time: true, value: '2026-06-10T08:00' });
+  day(time.host, '2026-06-11').click();
+  primary(time.host).click();
+  time.picker.setValue('2026-06-12T08:00');
+  primary(time.host).click();
+  assert.deepEqual(time.picks, ['2026-06-11T08:00', '2026-06-12T08:00'], 'a value set since is confirmed');
+});
+
+test('the value the app already has does not disturb a half-picked range', () => {
+  const { host, picker, picks } = setup({ ...RANGE, rangeBehavior: 'restart' });
+  day(host, '2026-06-12').click();
+  picker.setValue({ start: '2026-06-10', end: '2026-06-20' });
+  day(host, '2026-06-14').click();
+  assert.deepEqual(picks, [['2026-06-12', '2026-06-14']]);
+});
+
+test('the two calendars of a range open on consecutive months, in both calendars', () => {
+  const months = (y) => getMonthsForYear(y);
+  for (const start of ['2025-01-30', '2025-04-28', '2026-02-18', '2026-01-31', '2026-12-01', '2027-02-08']) {
+    for (const calendar of ['hebrew', 'gregorian']) {
+      const { host, picker } = setup({ calendar, mode: 'range', value: { start, end: '' } });
+      const d = parseISO(start);
+      const p = gregToHebParts(d);
+      const list = [...months(p.year), ...months(p.year + 1)];
+      const next = calendar === 'hebrew'
+        ? list[list.findIndex((m) => m.num === p.month) + 1].name
+        : new Intl.DateTimeFormat('he-IL', { month: 'long' }).format(new Date(d.getFullYear(), d.getMonth() + 1, 1));
+      assert.ok(title(host, 1).startsWith(next), `${calendar} ${start}: ${title(host, 0)} > ${title(host, 1)}, expected ${next}`);
+      picker.destroy();
+    }
+  }
+});
+
+// ===== Blocked days =====
+
+const isShabbat = (iso) => parseISO(iso).getDay() === 6;
+
+test('disabledDates / isDateDisabled: not by a click, the keyboard, OK or a preset', () => {
+  const { host, picks } = setup({
+    ...G, value: '2026-06-11', isDateDisabled: isShabbat, disabledDates: ['2026-06-12', { start: '2026-06-15', end: '2026-06-17' }]
+  });
+  for (const iso of ['2026-06-12', '2026-06-13', '2026-06-15', '2026-06-16', '2026-06-17']) {
+    assert.ok(day(host, iso).classList.contains('is-disabled'), iso);
+    day(host, iso).click();
+  }
+  const grid = host.querySelector('.hdp-cal');
+  key(grid, 'ArrowLeft'); // onto the 12th: the cursor may walk over it
+  key(grid, 'Enter');
+  assert.deepEqual(picks, []);
+  assert.equal(host.querySelector('.is-selected').dataset.iso, '2026-06-11');
+  key(grid, 'ArrowLeft');
+  key(grid, 'ArrowLeft');
+  key(grid, 'Enter');
+  assert.deepEqual(picks, ['2026-06-14']);
+  const range = setup({ ...RANGE, isDateDisabled: isShabbat, presets: [
+    { label: 'cut', range: { start: '2026-06-06', end: '2026-06-13' } },
+    { label: 'none', range: { start: '2026-06-13', end: '2026-06-13' } }
+  ] });
+  const [cut, none] = range.host.querySelectorAll('.hdp-preset');
+  assert.equal(none.disabled, true);
+  cut.click();
+  assert.deepEqual(range.picks, [['2026-06-07', '2026-06-12']]);
+});
+
+test('at month precision a month is blocked by the rule or by a span that covers it', () => {
+  const { host } = setup({
+    ...G, precision: 'month', value: '2026-01-01', isDateDisabled: (iso) => iso === '2026-03-01',
+    disabledDates: ['2026-04-01', { start: '2026-05-01', end: '2026-05-31' }]
+  });
+  const off = [...host.querySelectorAll('.hdp-mycell')].map((c, i) => c.disabled && i + 1).filter(Boolean);
+  assert.deepEqual(off, [3, 5]);
+});
+
+// ===== Changes in place =====
+
+test('update() swaps presets and rules inside an open popup', () => {
+  const { picker, picks } = setup({ ...RANGE, presets: [{ label: 'x', range: () => ({ start: '2026-06-01', end: '2026-06-02' }) }] }, 'open');
+  const panel = popups()[0];
+  picker.update({ presets: [{ label: 'x', range: () => ({ start: '2026-06-03', end: '2026-06-04' }) }], isDateDisabled: isShabbat });
+  assert.equal(popups()[0], panel);
+  assert.ok(day(panel, '2026-06-13').classList.contains('is-disabled'));
+  panel.querySelector('.hdp-preset').click();
+  assert.deepEqual(picks, [['2026-06-03', '2026-06-04']]);
+});
+
+test('zIndex, by option, by global config, or left to the stylesheet', () => {
+  const z = () => popups()[0].style.getPropertyValue('--hdp-z-index');
+  const { host, picker } = setup(G, 'open');
+  assert.equal(z(), '');
+  picker.update({ zIndex: 1060 });
+  assert.equal(z(), '1060');
+  picker.close();
+  setGlobalConfig({ zIndex: 50 });
+  setup(G, 'open');
+  assert.equal(z(), '50');
+  assert.ok(host);
+});
+
+test('appendTo takes a selector; one that matches nothing falls back to the page', () => {
+  const place = hostEl();
+  place.id = 'layer';
+  const { picker } = setup({ ...G, appendTo: '#layer' }, 'open');
+  assert.equal(popups()[0].parentElement, place);
+  picker.close();
+  setup({ ...G, appendTo: '#missing' }, 'open');
+  assert.equal(popups()[0].parentElement, document.body);
+});
+
+test('readonly: an inline calendar can be browsed but not changed', () => {
+  const { host, picker, picks } = setup({ ...RANGE, readonly: true, presets: true, time: true });
+  day(host, '2026-06-12').click();
+  key(host.querySelector('.hdp-cal'), 'Enter');
+  assert.ok([...host.querySelectorAll('.hdp-actions button, .hdp-preset:not(.hdp-preset-custom)')].every((b) => b.disabled));
+  assert.ok(host.querySelector('.hdp-time').hasAttribute('inert'));
+  host.querySelectorAll('.hdp-nav:not(.hdp-nav-year)')[1].click();
+  assert.match(title(host), /יולי/);
+  assert.deepEqual(picks, []);
+  picker.setReadonly(false);
+  day(host, '2026-06-12').click();
+  assert.equal(picks.length, 1);
+  assert.equal(setup({ ...G, readonly: true }, 'open').picker.opened, false);
+});
+
+test('the popup is a named dialog', () => {
+  setup({ ...G, lang: 'en' }, 'open');
+  assert.equal(popups()[0].getAttribute('role'), 'dialog');
+  assert.equal(popups()[0].getAttribute('aria-label'), 'Calendar');
+  assert.equal(setup(G).host.querySelector('.hdp').hasAttribute('role'), false);
+});
+
+test('a Date is taken as the day it shows in local time', () => {
+  const late = new Date(2026, 5, 10, 23, 30);
+  assert.equal(setup({ ...G, value: late }).picker.getValue().iso, '2026-06-10');
+  assert.equal(setup({ ...G, time: true, value: late }).picker.getValue().iso, '2026-06-10T23:30');
+  const { picker } = setup({ ...RANGE, value: { start: new Date(2026, 5, 10), end: new Date(2026, 5, 12) } });
+  assert.deepEqual([picker.getValue().start, picker.getValue().end], ['2026-06-10', '2026-06-12']);
+  picker.setValue(new Date(NaN));
+  assert.equal(picker.getValue().start, '');
+  assert.equal(toISO(late), '2026-06-10');
 });
 
 // ===== Hebrew years =====

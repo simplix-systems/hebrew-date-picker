@@ -1,16 +1,20 @@
 // picker.ts - The DatePicker controller: tabs, single/range, popup/inline,
 // action bar, value management. Wraps one or two CalendarView grids.
-import { CalendarView, removeTip, snapToPrecision } from './calendar-view';
+import { CalendarView, isPickable, removeTip, snapToPrecision, unitSpan } from './calendar-view';
 import { buildClockTime } from './time-clock';
 import { getGlobalConfig, resolveLang, resolveLabels, resolveLocale, watchPageLang } from './config';
 import { toISO, parseISO, compareISO, splitDateTime, isOutOfRange } from './dates';
 import { gregToHebParts, getMonthsForYear, hebToGreg, sameHebMonthInYear } from './hebrew';
+import { toISOValue } from './value';
 import type {
   CalendarType,
   CloseReason,
+  LiveOptions,
   PickerOptions,
   PickerLabels,
   PickerResult,
+  PickerValue,
+  RangeBehavior,
   RangePreset,
   ISODate,
   SelectionMode,
@@ -31,6 +35,7 @@ interface Resolved {
   min: ISODate | null;
   max: ISODate | null;
   disabled: boolean;
+  readonly: boolean;
   highlightShabbat: boolean;
   highlightHolidays: boolean;
   showParasha: boolean;
@@ -49,13 +54,23 @@ interface Resolved {
   compact: boolean;
   closeOnSelect: boolean;
   presets: boolean | RangePreset[];
+  rangeBehavior: RangeBehavior;
+  emitPartial: boolean;
+  singleDayRange: boolean;
   keepAnchorVisible: boolean;
   autoFocus: boolean;
   labels: PickerLabels;
   locale: string;
   onSelect?: (r: PickerResult) => void;
+  onRangeStart?: (start: ISODate) => void;
+  onClear?: () => void;
+  onOpen?: () => void;
   onClose?: (reason: CloseReason) => void;
 }
+
+/** The endpoints and their times: startISO, startTime, endISO, endTime. */
+type Snapshot = readonly [ISODate, string, ISODate, string];
+const same = (a: Snapshot | null, b: Snapshot): boolean => !!a && a.join() === b.join();
 
 /** Any CSS color → [r, g, b] (0–255), or null. Modern color functions (oklch,
  * color-mix, …) don't compute to rgb(), so those are painted and read back. */
@@ -93,6 +108,8 @@ const openOn = new WeakMap<HTMLElement, DatePicker>();
 /** Anchor being given focus back after a close. Its own focus handler commonly
  * opens the picker, which must not happen for this focus. */
 let returningFocusTo: HTMLElement | null = null;
+/** Numbers the popups, so a field can point at its own (aria-controls). */
+let popupCount = 0;
 
 const TAB_STOPS = 'button, input, select, [tabindex]';
 /** Smallest useful popup height before it is allowed to cover its anchor. */
@@ -105,6 +122,10 @@ export class DatePicker {
   private opt: Resolved;
   /** Options as given — instance `labels` / `locale` survive a language switch. */
   private readonly own: PickerOptions;
+  /** What the app knows the value to be: the last one it gave or was told of. */
+  private known: Snapshot = ['', '', '', ''];
+  /** The last value this picker reported, until the app sets another. */
+  private reported: Snapshot | null = null;
   private panel!: HTMLElement;
   private type: CalendarType;
   private views: CalendarView[] = [];
@@ -126,6 +147,12 @@ export class DatePicker {
   private lastFocusedCol: 'start' | 'end' = 'start';
   /** The quick-range presets sidebar (range mode, `presets` option). */
   private presetsEl: HTMLElement | null = null;
+  private presetsKey = '';
+  /** The blocked days the calendars show now, to notice a change. */
+  private datesKey: string | undefined;
+  private shownRule: PickerOptions['isDateDisabled'];
+  private okButton: HTMLButtonElement | null = null;
+  private todayButton: HTMLButtonElement | null = null;
   /** Popup: whether the panel sits above the anchor (decided once at open, then
    * reused while repositioning so the side never jitters mid-scroll). */
   private placeAbove = false;
@@ -134,7 +161,7 @@ export class DatePicker {
 
   constructor(options: PickerOptions = {}) {
     const g = getGlobalConfig();
-    this.own = options;
+    this.own = { ...options };
     this.langOption = options.lang ?? g.lang;
     this.lang = resolveLang(this.langOption);
     this.opt = {
@@ -145,6 +172,7 @@ export class DatePicker {
       min: options.min ?? null,
       max: options.max ?? null,
       disabled: options.disabled ?? false,
+      readonly: options.readonly ?? false,
       highlightShabbat: options.highlightShabbat ?? g.highlightShabbat,
       highlightHolidays: options.highlightHolidays ?? g.highlightHolidays,
       showParasha: options.showParasha ?? g.showParasha,
@@ -163,27 +191,49 @@ export class DatePicker {
       compact: options.compact ?? g.compact,
       closeOnSelect: options.closeOnSelect ?? g.closeOnSelect,
       presets: options.presets ?? false,
+      rangeBehavior: options.rangeBehavior ?? g.rangeBehavior,
+      emitPartial: options.emitPartial ?? g.emitPartial,
+      singleDayRange: options.singleDayRange ?? g.singleDayRange,
       keepAnchorVisible: options.keepAnchorVisible ?? false,
       autoFocus: options.autoFocus ?? true,
       labels: resolveLabels(this.lang, options.labels),
       locale: resolveLocale(this.lang, options.locale),
       onSelect: options.onSelect,
+      onRangeStart: options.onRangeStart,
+      onClear: options.onClear,
+      onOpen: options.onOpen,
       onClose: options.onClose
     };
     this.type = this.opt.calendar;
-    this.readValue(options.value ?? null);
+    this.datesKey = JSON.stringify(options.disabledDates);
+    this.shownRule = options.isDateDisabled;
+    this.known = this.parseValue(options.value);
+    this.load(this.known);
   }
 
-  /** Load a value into the endpoints + times. */
-  private readValue(value: NonNullable<PickerOptions['value']> | null): void {
+  // ===== Value state =====
+
+  /** A value as endpoints + times. */
+  private parseValue(given: PickerValue | undefined): Snapshot {
+    const value = toISOValue(given, this.opt.time);
     const [start, end] = value && typeof value === 'object' ? [value.start, value.end] : [value, ''];
     const time = (t: string): string => (t || '00:00:00').slice(0, this.opt.seconds ? 8 : 5);
     const a = splitDateTime(start);
     const b = splitDateTime(end);
-    this.startISO = a.date;
-    this.startTime = time(a.time);
-    this.endISO = b.date;
-    this.endTime = time(b.time);
+    return [a.date, time(a.time), b.date, time(b.time)];
+  }
+
+  private load([startISO, startTime, endISO, endTime]: Snapshot): void {
+    Object.assign(this, { startISO, startTime, endISO, endTime });
+  }
+
+  private snapshot(): Snapshot {
+    return [this.startISO, this.startTime, this.endISO, this.endTime];
+  }
+
+  /** Range mode: one end is picked, the other isn't yet. */
+  private get isHalf(): boolean {
+    return this.opt.mode === 'range' && !this.startISO !== !this.endISO;
   }
 
   // ===== Mounting =====
@@ -217,9 +267,14 @@ export class DatePicker {
     return this.isOpen;
   }
 
+  /** `id` of the panel ('' before it is built). */
+  get panelId(): string {
+    return this.panel?.id ?? '';
+  }
+
   /** Open as a popup anchored to `anchor`. Returns this. */
   open(anchor: HTMLElement): this {
-    if (this.opt.disabled || anchor === returningFocusTo) return this;
+    if (this.opt.disabled || this.opt.readonly || anchor === returningFocusTo) return this;
     this.close();
     openOn.get(anchor)?.close();
     this.opt.inline = false;
@@ -286,6 +341,7 @@ export class DatePicker {
     // Focus the calendar grid so keyboard nav works — unless the anchor keeps
     // focus (e.g. a typeable input whose caret must stay put).
     if (this.opt.autoFocus) this.focus();
+    this.opt.onOpen?.();
     return this;
   }
 
@@ -307,12 +363,25 @@ export class DatePicker {
   private attachPopup(anchor: HTMLElement): void {
     const popover = typeof this.panel.showPopover === 'function';
     const modal = anchor.closest<HTMLElement>(popover ? 'dialog[open], [aria-modal="true"]' : 'dialog[open]');
-    const parent = this.own.appendTo ?? modal ?? document.body;
+    const given = this.own.appendTo;
+    const place = typeof given === 'string' ? document.querySelector<HTMLElement>(given) : given;
+    const parent = place ?? modal ?? document.body;
+    this.applyZIndex();
     parent.appendChild(this.panel);
-    if (parent !== document.body && popover) {
+    // A popover paints above everything. Outside a dialog, a z-index of the app's
+    // own says that some things should stay above the popup.
+    if (parent !== document.body && popover && (modal || this.zIndex === null)) {
       this.panel.setAttribute('popover', 'manual');
       this.panel.showPopover();
     }
+  }
+
+  private get zIndex(): number | null {
+    return this.own.zIndex ?? getGlobalConfig().zIndex;
+  }
+
+  private applyZIndex(): void {
+    this.panel.style.setProperty('--hdp-z-index', this.zIndex === null ? '' : String(this.zIndex));
   }
 
   /** Whether this Tab press moves past the panel's first / last control. */
@@ -328,6 +397,14 @@ export class DatePicker {
   /** Close the popup (a no-op when it isn't open). */
   close(reason: CloseReason = 'api'): void {
     if (!this.isOpen) return;
+    const { singleDayRange, disabled, readonly } = this.opt;
+    if (singleDayRange && reason !== 'escape' && !disabled && !readonly) {
+      this.completeRange();
+      if (!this.isOpen) return; // the app closed it when it got the value
+    }
+    // What the user marked but didn't confirm (half a range, an arrow-key move) is
+    // dropped, so reopening shows the real value.
+    this.load(this.known);
     const hadFocus = this.panel.contains(document.activeElement);
     this.teardown();
     this.panel.remove();
@@ -433,6 +510,39 @@ export class DatePicker {
     this.panel.toggleAttribute('inert', this.opt.disabled);
   }
 
+  /** Make the picker read-only (or not) at runtime. Closes an open popup. */
+  setReadonly(readonly: boolean): void {
+    if (readonly === this.opt.readonly) return;
+    this.opt.readonly = readonly;
+    if (readonly) this.close();
+    if (!this.panel) return;
+    this.panel.classList.toggle('hdp-readonly', readonly);
+    this.renderPanel();
+  }
+
+  /**
+   * Change some options in place: `presets`, `disabledDates`, `isDateDisabled`,
+   * `appendTo`, `zIndex`, `disabled` and `readonly`. An open popup stays open, on
+   * the month it shows.
+   */
+  update(options: LiveOptions): void {
+    if ('disabled' in options && !!options.disabled !== this.opt.disabled) this.setDisabled(!!options.disabled);
+    if ('readonly' in options) this.setReadonly(!!options.readonly);
+    Object.assign(this.own, options);
+    this.opt.presets = this.own.presets ?? false;
+    if (!this.panel) return;
+    if (!this.opt.inline) this.applyZIndex();
+    const { disabledDates, isDateDisabled } = this.own;
+    const datesKey = JSON.stringify(disabledDates);
+    if (datesKey !== this.datesKey || isDateDisabled !== this.shownRule) {
+      this.datesKey = datesKey;
+      this.shownRule = isDateDisabled;
+      this.views.forEach((v) => v.update({ disabledDates, isDateDisabled }));
+    }
+    this.refreshPresets();
+    this.refreshActions();
+  }
+
   getValue(): PickerResult {
     return this.result();
   }
@@ -440,15 +550,19 @@ export class DatePicker {
   /**
    * Programmatically set the picker's value while it stays open, WITHOUT
    * reopening or stealing focus (so it can mirror an external input the user is
-   * typing into). Accepts an ISO date/datetime, a {start,end} range, or null to
-   * clear. Does not emit `onSelect`. Setting the value it already has changes
-   * nothing — in particular the visible month stays put.
+   * typing into). Accepts an ISO date/datetime or a Date, a {start,end} range, or
+   * null to clear. Does not emit `onSelect`. Setting the value it already has
+   * changes nothing — the visible month stays put, and so does a range that is
+   * only half picked.
    */
-  setValue(value: ISODate | { start: ISODate; end: ISODate } | null): void {
-    const snapshot = (): string => [this.startISO, this.startTime, this.endISO, this.endTime].join();
-    const before = snapshot();
-    this.readValue(value);
-    if (snapshot() !== before) this.showValue();
+  setValue(value: PickerValue): void {
+    const next = this.parseValue(value);
+    const clears = !next[0] && !next[2] && !same(this.snapshot(), next);
+    if (same(this.known, next) && !clears) return;
+    this.known = next;
+    this.reported = null;
+    this.load(next);
+    this.showValue();
   }
 
   /** Show the current value in the calendars and time controls. */
@@ -473,8 +587,11 @@ export class DatePicker {
       (this.opt.headerBorder ? '' : ' hdp-head-plain') +
       (this.opt.theme === 'dark' ? ' hdp-dark' : '') +
       (this.opt.theme === 'auto' ? ' hdp-theme-auto' : '');
+    this.panel.id = `hdp-panel-${++popupCount}`;
+    if (!this.opt.inline) this.panel.setAttribute('role', 'dialog');
     this.applyDir();
     this.applyDisabled();
+    this.panel.classList.toggle('hdp-readonly', this.opt.readonly);
     // `inert` stops real input; this also stops scripted clicks and older browsers.
     ['click', 'mousedown', 'keydown', 'input', 'change'].forEach((type) =>
       this.panel.addEventListener(type, (e) => {
@@ -495,6 +612,7 @@ export class DatePicker {
 
   private renderPanel(): void {
     this.panel.innerHTML = '';
+    if (!this.opt.inline) this.panel.setAttribute('aria-label', this.opt.labels.popupTitle);
     this.views.forEach((v) => v.destroy());
     this.views = [];
     this.timeRefreshers = [];
@@ -524,9 +642,9 @@ export class DatePicker {
 
     this.presetsEl = null;
     if (this.opt.mode === 'range') {
-      if (this.opt.presets) body.appendChild(this.buildPresets());
       body.appendChild(this.buildRangeColumn('start'));
       body.appendChild(this.buildRangeColumn('end'));
+      this.refreshPresets();
     } else {
       const col = document.createElement('div');
       col.className = 'hdp-col';
@@ -537,8 +655,8 @@ export class DatePicker {
       col.appendChild(grid);
       this.views.push(this.makeView(grid, (iso) => {
         this.startISO = iso;
-        if (!this.opt.time && this.opt.closeOnSelect) this.commitClose();
-        else this.emit();
+        this.emit();
+        if (!this.opt.time && this.opt.closeOnSelect) this.close('select');
       }, {
         value: this.startISO || null,
         // Arrow keys move the selection; it is committed by Enter or OK.
@@ -548,13 +666,13 @@ export class DatePicker {
         onDblPick: (iso) => this.onSingleDbl(iso)
       }));
       if (this.opt.time) {
-        this.addTimeControl(col, () => this.startTime, (t) => { this.startTime = t; this.emit(); });
+        this.addTimeControl(col, () => this.startTime, (t) => { this.startTime = t; this.emitTime(); });
       }
       body.appendChild(col);
     }
 
     this.panel.appendChild(this.buildActions());
-    this.updateRangeHint();
+    this.refreshActions();
   }
 
   // ===== Quick-range presets (range mode) =====
@@ -569,21 +687,56 @@ export class DatePicker {
     const lo = splitDateTime(min).date;
     const hi = splitDateTime(max).date;
     return list.map((p) => {
-      const r = typeof p.range === 'function' ? p.range(this.type) : p.range;
-      const disabled = isOutOfRange(r.start, r.end, min, max);
-      // A range that sticks out of [min, max] is cut to its selectable part.
-      return {
-        label: p.label,
-        start: !disabled && lo && compareISO(r.start, lo) < 0 ? lo : r.start,
-        end: !disabled && hi && compareISO(r.end, hi) > 0 ? hi : r.end,
-        disabled
-      };
+      let { start, end } = typeof p.range === 'function' ? p.range(this.type) : p.range;
+      let disabled = isOutOfRange(start, end, min, max);
+      if (!disabled) {
+        // A range that sticks out of what may be picked is cut to the part inside.
+        if (lo && compareISO(start, lo) < 0) start = lo;
+        if (hi && compareISO(end, hi) > 0) end = hi;
+        const free = this.cutBlockedEnds(start, end);
+        if (free) [start, end] = free;
+        else disabled = true;
+      }
+      return { label: p.label, start, end, disabled: disabled || this.opt.readonly };
     });
   }
 
-  private buildPresets(): HTMLElement {
+  /** Move the ends of a range inward past blocked days; null when all are blocked. */
+  private cutBlockedEnds(start: ISODate, end: ISODate): [ISODate, ISODate] | null {
+    if (this.opt.precision !== 'day' || !(this.own.disabledDates || this.own.isDateDisabled)) return [start, end];
+    const free = (iso: ISODate): boolean => this.canPick(iso);
+    while (compareISO(start, end) <= 0 && !free(start)) start = toISO(shiftDays(parseISO(start)!, 1));
+    while (compareISO(start, end) <= 0 && !free(end)) end = toISO(shiftDays(parseISO(end)!, -1));
+    return compareISO(start, end) <= 0 ? [start, end] : null;
+  }
+
+  private canPick(iso: ISODate): boolean {
+    const { min, max, precision } = this.opt;
+    const { disabledDates, isDateDisabled } = this.own;
+    return isPickable(iso, { type: this.type, precision, min, max, disabledDates, isDateDisabled });
+  }
+
+  /** Show the presets sidebar as the options (and today's date) have it now. An
+   * unchanged list is left alone, so a hover or focus in it survives. */
+  private refreshPresets(): void {
+    if (this.opt.mode !== 'range') return;
+    const list = this.opt.presets ? this.resolvedPresets() : null;
+    const key = JSON.stringify(list);
+    if (this.presetsEl && key === this.presetsKey) return;
+    this.presetsKey = key;
+    this.presetsEl?.remove();
+    this.presetsEl = null;
+    if (!list) return;
+    this.presetsEl = this.buildPresets(list);
+    this.panel.querySelector('.hdp-body')!.prepend(this.presetsEl);
+    this.updatePresetActive();
+  }
+
+  private buildPresets(presets: ReturnType<DatePicker['resolvedPresets']>): HTMLElement {
     const wrap = ce('div', 'hdp-presets');
-    this.resolvedPresets().forEach((p) => {
+    // The list takes the height of the calendars and scrolls when it is longer.
+    const list = wrap.appendChild(ce('div', 'hdp-presets-list'));
+    presets.forEach((p) => {
       const b = document.createElement('button');
       b.type = 'button';
       b.className = 'hdp-preset';
@@ -596,7 +749,7 @@ export class DatePicker {
         e.stopPropagation();
         this.applyPreset(p.start, p.end);
       };
-      wrap.appendChild(b);
+      list.appendChild(b);
     });
     // Trailing "custom" item: highlighted whenever the current range matches no
     // preset; clicking it just moves focus to the calendars for a manual pick.
@@ -608,9 +761,7 @@ export class DatePicker {
       e.stopPropagation();
       this.views[0]?.focus();
     };
-    wrap.appendChild(custom);
-    this.presetsEl = wrap;
-    this.updatePresetActive();
+    list.appendChild(custom);
     return wrap;
   }
 
@@ -673,8 +824,8 @@ export class DatePicker {
     if (this.opt.time) {
       const getT = which === 'start' ? () => this.startTime : () => this.endTime;
       const setT = which === 'start'
-        ? (t: string) => { this.startTime = t; this.emit(); }
-        : (t: string) => { this.endTime = t; this.emit(); };
+        ? (t: string) => { this.startTime = t; this.emitTime(); }
+        : (t: string) => { this.endTime = t; this.emitTime(); };
       this.addTimeControl(col, getT, setT);
     }
     return col;
@@ -684,17 +835,19 @@ export class DatePicker {
   //  1) BEFORE a full range exists — a click *sequence*: the first click sets
   //     the start, the second sets the end. This works within a single calendar
   //     (click day A then day B in the same grid) or across both.
-  //  2) AFTER a full range exists — *column-aware* adjustment: a click in the
-  //     start calendar moves the START (keeping the end), a click in the end
-  //     calendar moves the END (keeping the start). So clicking inside an
-  //     existing range shrinks it from that side instead of wiping it.
+  //  2) AFTER a full range exists, by `rangeBehavior`:
+  //     'adjust'  — *column-aware*: a click in the start calendar moves the START
+  //                 (keeping the end), a click in the end calendar moves the END.
+  //                 So clicking inside an existing range shrinks it from that side
+  //                 instead of wiping it.
+  //     'restart' — the click is the first one of a new range.
   // Endpoints are normalised so start ≤ end.
   private onRangeClick(iso: ISODate, which: 'start' | 'end'): void {
     const complete = !!this.startISO && !!this.endISO;
-    if (!complete) {
-      if (!this.startISO) this.startISO = iso;
-      else this.endISO = iso;
-    } else if (which === 'start') {
+    if (complete && this.opt.rangeBehavior === 'restart') {
+      this.startISO = iso;
+      this.endISO = '';
+    } else if (complete ? which === 'start' : !this.startISO) {
       this.startISO = iso;
     } else {
       this.endISO = iso;
@@ -703,9 +856,9 @@ export class DatePicker {
       const t = this.startISO; this.startISO = this.endISO; this.endISO = t;
     }
     this.refreshRange();
-    const done = !!this.startISO && !!this.endISO;
-    if (done && !this.opt.time && this.opt.closeOnSelect) this.commitClose();
-    else this.emit();
+    if (this.isHalf) this.opt.onRangeStart?.(this.combine(this.startISO, this.startTime));
+    this.emit();
+    if (!this.isHalf && !this.opt.time && this.opt.closeOnSelect) this.close('select');
   }
 
   private onRangeDbl(iso: ISODate): void {
@@ -713,14 +866,14 @@ export class DatePicker {
     this.endISO = iso;
     this.refreshRange();
     // Double-click always commits + closes, regardless of closeOnSelect / time.
-    this.commitClose();
+    this.confirm();
   }
 
   // Single mode: double-clicking a day picks it and closes the popup, even when
   // closeOnSelect is false or a time picker is shown.
   private onSingleDbl(iso: ISODate): void {
     this.startISO = iso;
-    this.commitClose();
+    this.confirm();
   }
 
   // For highlighting: when only one endpoint is chosen, that endpoint is the
@@ -737,7 +890,7 @@ export class DatePicker {
   private refreshRange(): void {
     const [lo, hi] = this.rangeForDisplay();
     this.views.forEach((v) => v.setRange(lo, hi));
-    this.updateRangeHint();
+    this.refreshActions();
     this.updatePresetActive();
   }
 
@@ -793,6 +946,9 @@ export class DatePicker {
       diaspora: this.opt.diaspora,
       min: this.opt.min,
       max: this.opt.max,
+      disabledDates: this.own.disabledDates,
+      isDateDisabled: this.own.isDateDisabled,
+      readonly: this.opt.readonly,
       onPick,
       ...viewOpts
     });
@@ -810,10 +966,15 @@ export class DatePicker {
 
   /** Append a time control that can be rebuilt when the value changes from outside. */
   private addTimeControl(col: HTMLElement, get: () => string, set: (t: string) => void): void {
-    let node = this.buildTimeControl(get, set);
+    const build = (): HTMLElement => {
+      const el = this.buildTimeControl(get, set);
+      el.toggleAttribute('inert', this.opt.readonly);
+      return el;
+    };
+    let node = build();
     col.appendChild(node);
     this.timeRefreshers.push(() => {
-      const fresh = this.buildTimeControl(get, set);
+      const fresh = build();
       node.replaceWith(fresh);
       node = fresh;
     });
@@ -912,9 +1073,14 @@ export class DatePicker {
     const L = this.opt.labels;
 
     const clear = btn('hdp-btn hdp-btn-ghost', L.clear, () => {
-      this.readValue(null);
+      const had = this.known[0] || this.known[2];
+      this.load(this.parseValue(null));
       this.showValue(); // an inline picker stays on screen, so unmark its days
-      this.commitClose();
+      if (had) {
+        this.emit();
+        this.opt.onClear?.();
+      }
+      this.close('select');
     });
 
     const today = btn('hdp-btn hdp-btn-ghost', L.today, () => {
@@ -924,11 +1090,11 @@ export class DatePicker {
         // sequence: with nothing chosen yet it lands in the start (leading)
         // calendar; once a start exists (mid-pick) it lands in the end calendar
         // and completes the range. On an already-complete range, adjust whichever
-        // column the user last touched.
+        // column the user last touched (or start over, by `rangeBehavior`).
         const complete = !!this.startISO && !!this.endISO;
         const which: 'start' | 'end' = !complete
           ? (this.startISO ? 'end' : 'start')
-          : this.lastFocusedCol;
+          : this.opt.rangeBehavior === 'restart' ? 'start' : this.lastFocusedCol;
         const viewIdx = which === 'start' ? 0 : this.views.length - 1;
         this.views[viewIdx]?.setValue(iso); // navigate that grid to today first
         this.onRangeClick(iso, which);
@@ -939,10 +1105,11 @@ export class DatePicker {
       }
     });
 
-    today.disabled = !this.views[0].canPick(toISO(new Date()));
-
-    const ok = btn('hdp-btn hdp-btn-primary', L.confirm, () => this.commitClose());
+    const ok = btn('hdp-btn hdp-btn-primary', L.confirm, () => this.confirm());
     if (this.opt.showTooltips) ok.title = `${L.confirm} (Enter)`;
+    clear.disabled = this.opt.readonly;
+    this.okButton = ok;
+    this.todayButton = today;
 
     actions.appendChild(clear);
     actions.appendChild(today);
@@ -958,10 +1125,16 @@ export class DatePicker {
     return actions;
   }
 
-  private updateRangeHint(): void {
-    const hint = this.panel?.querySelector('.hdp-range-hint');
+  /** What the action bar shows for the current value and options. */
+  private refreshActions(): void {
+    const { readonly, emitPartial, singleDayRange } = this.opt;
+    if (this.todayButton) this.todayButton.disabled = readonly || !this.canPick(toISO(new Date()));
+    // Half a range can't be confirmed, unless the app takes it as it is.
+    if (this.okButton) this.okButton.disabled = readonly || (this.isHalf && !emitPartial && !singleDayRange);
+    const hint = this.panel.querySelector('.hdp-range-hint');
     if (!hint) return;
-    hint.textContent = this.startISO && this.endISO ? this.rangeText(...this.sortedRange()) : '';
+    if (this.isHalf) hint.textContent = this.rangeText(this.startISO || this.endISO, '…');
+    else hint.textContent = this.startISO ? this.rangeText(...this.sortedRange()) : '';
   }
 
   /** "start → end", with the arrow pointing along the reading direction. */
@@ -991,22 +1164,37 @@ export class DatePicker {
     return { iso: this.combine(this.startISO, this.startTime), type: this.type };
   }
 
+  /** Report the value. Half a range is reported only with `emitPartial`. */
   private emit(): void {
-    if (this.opt.onSelect) this.opt.onSelect(this.result());
+    if (this.isHalf && !this.opt.emitPartial) return;
+    this.known = this.reported = this.snapshot();
+    this.opt.onSelect?.(this.result());
   }
 
-  private commitClose(): void {
+  /** A time was chosen; without a date there is nothing to report yet. */
+  private emitTime(): void {
+    if (this.startISO || this.endISO) this.emit();
+  }
+
+  /** `singleDayRange`: take the only day picked as both ends. */
+  private completeRange(): void {
+    if (!this.isHalf) return;
+    this.startISO = this.endISO = this.startISO || this.endISO;
+    this.refreshRange();
     this.emit();
+  }
+
+  /** OK / double-click: report the value, unless that was just done, and close. */
+  private confirm(): void {
+    if (this.opt.singleDayRange) this.completeRange();
+    if (!same(this.reported, this.snapshot())) this.emit();
     this.close('select');
   }
 
+  /** What the end calendar opens on: the month after `base` in the active calendar. */
   private nextMonthISO(base: ISODate): ISODate {
-    const d = parseISO(base) ?? new Date();
-    const day = d.getDate();
-    const nd = new Date(d.getFullYear(), d.getMonth() + 1, 1);
-    const lastD = new Date(nd.getFullYear(), nd.getMonth() + 1, 0).getDate();
-    nd.setDate(Math.min(day, lastD));
-    return toISO(nd);
+    const [, last] = unitSpan(parseISO(base) ?? new Date(), 'month', this.type);
+    return toISO(shiftDays(parseISO(last)!, 1));
   }
 
   // ===== Popup positioning =====
@@ -1064,12 +1252,14 @@ export class DatePicker {
     style.left = left + 'px';
   }
 
-  /** How far the page can still scroll toward the side the panel is on. */
+  /** How far the page can still scroll to reveal a panel that sticks out. */
   private pageScrollRoom(): number {
     const doc = document.documentElement;
     const locked = [doc, document.body].some((el) => getComputedStyle(el).overflowY === 'hidden');
-    if (locked || this.panel.parentElement !== document.body) return 0;
-    return this.placeAbove ? window.scrollY : doc.scrollHeight - window.innerHeight - window.scrollY;
+    // Above the anchor it is the TOP that would stick out — the tabs and the month
+    // name — so a user would open the picker onto its last rows.
+    if (locked || this.placeAbove || this.panel.parentElement !== document.body) return 0;
+    return doc.scrollHeight - window.innerHeight - window.scrollY;
   }
 }
 
@@ -1086,7 +1276,9 @@ function startOfToday(): Date {
   return new Date(n.getFullYear(), n.getMonth(), n.getDate());
 }
 function shiftDays(d: Date, n: number): Date {
-  return new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+  const out = new Date(d); // not `new Date(y, …)`: that reads years 0–99 as 19xx
+  out.setDate(out.getDate() + n);
+  return out;
 }
 
 /** Today's Hebrew date, one Hebrew year back (day clamped to the month). */

@@ -11,14 +11,21 @@ import { isPickable, snapToPrecision } from './calendar-view';
 import { parseISO, makeISO, compareISO, splitDateTime } from './dates';
 import { hebFullString, hebMonthYearLabel, hebYearGematriaFull, gregToHebParts } from './hebrew';
 import { getGlobalConfig, resolveLang, resolveLabels, resolveLocale, watchPageLang } from './config';
-import type { CalendarType, GlobalConfig, PickerOptions, PickerResult, Precision, ISODate } from './types';
+import { toISOValue, resultValue } from './value';
+import type {
+  CalendarType,
+  FieldOptions,
+  GlobalConfig,
+  ISODate,
+  ISOValue,
+  LiveOptions,
+  PickerOptions,
+  PickerResult,
+  PickerValue,
+  Precision
+} from './types';
 
-type Value = NonNullable<PickerOptions['value']> | null;
-
-export interface DateInputOptions extends PickerOptions {
-  /** Placeholder shown when empty. */
-  placeholder?: string;
-}
+export interface DateInputOptions extends PickerOptions, FieldOptions {}
 
 /** Existing elements for DateInput.attach(). */
 export interface DateInputElements {
@@ -109,10 +116,10 @@ export interface FormatOptions {
 
 /** A value as the input field shows it: DD/MM/YYYY or the full Hebrew date, less
  * detail at month / year precision, "start – end" for a range, '' when empty. */
-export function formatValue(value: Value | undefined, opt: FormatOptions): string {
+export function formatValue(given: PickerValue | undefined, opt: FormatOptions): string {
+  const value = toISOValue(given, !!opt.time);
   if (!value) return '';
   if (typeof value === 'object') {
-    if (!value.start && !value.end) return '';
     return `${formatValue(value.start, opt)} – ${formatValue(value.end, opt)}`;
   }
   const { date, time } = splitDateTime(value);
@@ -136,7 +143,7 @@ function findDates(text: string): Array<{ date: ISODate; time: string }> {
 
 export class DateInput {
   private opt: DateInputOptions;
-  private value: Value;
+  private value: ISOValue;
   private els: DateInputElements | null = null;
   /** The element mount() created (attach() leaves the page's elements alone). */
   private built: HTMLElement | null = null;
@@ -146,10 +153,14 @@ export class DateInput {
   private readonly editable: boolean;
   private readonly openByInputClick: boolean;
   private readonly iconOnly: boolean;
+  /** Attributes set on the field from the options, to remove them again. */
+  private attrs: string[] = [];
+  /** The field's classes without the ones from `inputAttrs`. */
+  private baseClass = '';
 
   constructor(opt: DateInputOptions = {}) {
     this.opt = opt;
-    this.value = opt.value ?? null;
+    this.value = toISOValue(opt.value, this.setting('time'));
     this.isRange = opt.mode === 'range';
     this.iconOnly = opt.iconOnly === true;
     const gregDisplay = this.setting('displayCalendar') === 'gregorian';
@@ -217,17 +228,17 @@ export class DateInput {
     if ((this.opt.lang ?? getGlobalConfig().lang) === 'auto') {
       this.disposers.push(watchPageLang(() => this.refresh()));
     }
-    this.applyDisabled();
+    this.baseClass = this.fieldEl()?.getAttribute('class') ?? '';
+    this.applyField();
+    this.setExpanded(false);
     this.refresh();
     return this;
   }
 
   private attachInput(input: HTMLInputElement): void {
-    if (this.opt.placeholder !== undefined) input.placeholder = this.opt.placeholder;
-    input.autocomplete = 'off';
-    input.setAttribute('aria-haspopup', 'dialog');
-    // Never readonly, so paste works. Without typing there is nothing to use an
-    // on-screen keyboard for.
+    input.setAttribute('role', 'combobox'); // the role that may say "expanded"
+    // A field without typing isn't `readonly`, so paste works; it has no use for an
+    // on-screen keyboard, which would only cover the calendar.
     input.inputMode = this.editable ? 'numeric' : 'none';
     if (this.editable) input.dir = 'ltr'; // DD/MM/YYYY reads L-to-R even in RTL
 
@@ -239,6 +250,7 @@ export class DateInput {
       this.on(input, 'click', () => (this.editable ? this.open() : this.openAndFocus()));
     }
     this.on(input, 'paste', (e) => {
+      if (this.opt.readonly) return;
       const pasted = this.parsePasted((e as ClipboardEvent).clipboardData?.getData('text') || '');
       if (!pasted) return; // typeable: goes through the mask; otherwise: blocked below
       e.preventDefault();
@@ -276,24 +288,41 @@ export class DateInput {
 
   /** Programmatically set the value (e.g. from a framework model). Echoing back
    * the value it already has leaves the field and an open calendar untouched. */
-  setValue(v: PickerOptions['value']): void {
-    const next = v ?? null;
+  setValue(v: PickerValue): void {
+    const next = toISOValue(v, this.setting('time'));
     if (JSON.stringify(next) === JSON.stringify(this.value)) return;
     this.value = next;
     this.refresh();
     this.picker?.setValue(next);
   }
 
-  getValue(): PickerOptions['value'] {
+  getValue(): ISOValue {
     return this.value;
   }
 
   /** Enable / disable the field at runtime. */
   setDisabled(disabled: boolean): void {
-    this.opt = { ...this.opt, disabled };
-    if (disabled) this.close();
-    this.applyDisabled();
-    this.refresh();
+    this.update({ disabled });
+  }
+
+  /** Make the field read-only (or not) at runtime. */
+  setReadonly(readonly: boolean): void {
+    this.update({ readonly });
+  }
+
+  /**
+   * Change some options in place, without closing an open popup or losing typed
+   * text: the field's own attributes (`placeholder`, `name`, `id`, `required`,
+   * `inputAttrs`…) and what `DatePicker.update()` takes. `disabled` / `readonly`
+   * do close the popup.
+   */
+  update(options: LiveOptions): void {
+    const { disabled, readonly } = this.opt;
+    this.opt = { ...this.opt, ...options };
+    this.picker?.update(options);
+    this.applyField();
+    if (!!disabled !== !!this.opt.disabled || !!readonly !== !!this.opt.readonly) this.refresh();
+    else this.refreshNames();
   }
 
   destroy(): void {
@@ -308,7 +337,7 @@ export class DateInput {
 
   /** Open the calendar popup (focus stays where it is). */
   open(): void {
-    if (this.picker || !this.els || this.opt.disabled) return;
+    if (this.picker || !this.els || this.opt.disabled || this.opt.readonly) return;
     const picker = new DatePicker({
       ...this.opt,
       inline: false,
@@ -316,18 +345,23 @@ export class DateInput {
       autoFocus: false,
       // Typeable field: keep the input itself in view.
       keepAnchorVisible: this.editable,
+      onOpen: undefined, // called below, once this field knows its popup
       onClose: (reason) => {
         this.picker = null;
+        this.setExpanded(false);
         this.opt.onClose?.(reason);
       },
       onSelect: (r: PickerResult) => {
-        this.value = 'iso' in r ? r.iso : { start: r.start, end: r.end };
+        this.value = resultValue(r);
         this.refresh();
         this.opt.onSelect?.(r);
       }
     });
     picker.open(this.els.anchor);
-    if (picker.opened) this.picker = picker;
+    if (!picker.opened) return;
+    this.picker = picker;
+    this.setExpanded(true, picker.panelId);
+    this.opt.onOpen?.();
   }
 
   close(): void {
@@ -350,12 +384,46 @@ export class DateInput {
     return this.opt.precision ?? 'day';
   }
 
-  private applyDisabled(): void {
-    const off = !!this.opt.disabled;
+  /** Put the field's own options on its element: the input, or the icon button. */
+  private applyField(): void {
     const { input, trigger } = this.els ?? {};
-    if (input) input.disabled = off;
-    trigger?.toggleAttribute('disabled', off);
-    this.built?.classList.toggle('is-disabled', off);
+    const { disabled, readonly, id, name, required, placeholder, autocomplete = 'off', inputAttrs } = this.opt;
+    if (input) {
+      input.disabled = !!disabled;
+      input.readOnly = !!readonly;
+    }
+    trigger?.toggleAttribute('disabled', !!(disabled || readonly));
+    this.built?.classList.toggle('is-disabled', !!disabled);
+    this.built?.classList.toggle('is-readonly', !!readonly);
+
+    const field = this.fieldEl();
+    if (!field) return;
+    const own = input ? { id, name, required, placeholder, autocomplete } : { id };
+    // true / false are words in aria-* attributes; elsewhere they mean present / absent.
+    const attrs = Object.entries({ ...own, ...inputAttrs }).filter(
+      ([k, v]) => v != null && (v !== false || k.startsWith('aria-'))
+    );
+    // Only what an earlier call has set is removed, never the page's own attributes.
+    const names = attrs.map(([k]) => k);
+    this.attrs.filter((k) => !names.includes(k)).forEach((k) => field.removeAttribute(k));
+    this.attrs = names;
+    attrs.forEach(([k, v]) => field.setAttribute(k, v === true && !k.startsWith('aria-') ? '' : String(v)));
+    if (this.baseClass) field.setAttribute('class', `${this.baseClass} ${inputAttrs?.class || ''}`.trim());
+  }
+
+  /** The element that stands for the field: the input, or the icon-only button. */
+  private fieldEl(): Element | null {
+    return this.els?.input ?? (this.iconOnly ? this.els?.trigger : null) ?? null;
+  }
+
+  /** Tell assistive technology whether the calendar is open, and which one it is. */
+  private setExpanded(open: boolean, panelId = ''): void {
+    const el = this.fieldEl();
+    if (!el) return;
+    el.setAttribute('aria-haspopup', 'dialog');
+    el.setAttribute('aria-expanded', String(open));
+    if (open) el.setAttribute('aria-controls', panelId);
+    else el.removeAttribute('aria-controls');
   }
 
   /** Keys on a non-typeable field: drive the calendar, never edit the text. */
@@ -421,7 +489,7 @@ export class DateInput {
     return parsed && this.accept(parsed, typeof this.value === 'string' ? this.value : '');
   }
 
-  private parsePasted(text: string): Value {
+  private parsePasted(text: string): ISOValue {
     if (!this.isRange) return this.parseOne(text);
     const found = findDates(text);
     if (found.length !== 2) return null; // a single date says nothing about a range
@@ -434,7 +502,7 @@ export class DateInput {
   private accept(parsed: { date: ISODate; time: string }, current: string): ISODate | null {
     const type = this.setting('calendar');
     const precision = this.precision;
-    if (!isPickable(parsed.date, { precision, type, min: this.opt.min, max: this.opt.max })) return null;
+    if (!isPickable(parsed.date, { ...this.opt, precision, type })) return null;
     const date = snapToPrecision(parsed.date, precision, type);
     if (!this.setting('time')) return date;
     // Text without a time changes the day only.
@@ -443,13 +511,14 @@ export class DateInput {
   }
 
   /** Take over a value chosen in the field itself, and report it if it is new. */
-  private commit(v: Value, rewriteText = true): void {
-    const changed = JSON.stringify(v || null) !== JSON.stringify(this.value || null);
+  private commit(v: ISOValue, rewriteText = true): void {
+    const changed = JSON.stringify(v) !== JSON.stringify(this.value);
     if (changed) this.value = v;
     if (rewriteText) this.refresh();
     if (!changed) return;
     this.picker?.setValue(v);
     this.opt.onSelect?.(this.result());
+    if (!v) this.opt.onClear?.();
   }
 
   private result(): PickerResult {
@@ -462,7 +531,6 @@ export class DateInput {
   }
 
   private hasValue(): boolean {
-    if (this.isRange) return !!(this.value && typeof this.value === 'object' && (this.value.start || this.value.end));
     return !!this.value;
   }
 
@@ -472,7 +540,6 @@ export class DateInput {
 
   /** The value as shown in the field. */
   private text(): string {
-    if (!this.hasValue()) return '';
     return formatValue(this.value, {
       calendar: this.setting('displayCalendar'),
       precision: this.precision,
@@ -484,25 +551,33 @@ export class DateInput {
 
   private markInvalid(invalid: boolean): void {
     const input = this.els?.input;
-    if (invalid) input?.setAttribute('aria-invalid', 'true');
+    // The app's own validation may mark the field through `inputAttrs`.
+    const given = this.opt.inputAttrs?.['aria-invalid'];
+    if (invalid || given) input?.setAttribute('aria-invalid', String(invalid || given));
     else input?.removeAttribute('aria-invalid');
   }
 
+  /** Show the value in the field. */
   private refresh(): void {
     if (!this.els) return;
-    const { input, trigger, clear } = this.els;
-    const text = this.text();
-    const labels = resolveLabels(this.uiLang(), this.opt.labels);
-    if (input) input.value = text;
+    if (this.els.input) this.els.input.value = this.text();
     this.markInvalid(false);
-    if (clear) {
-      clear.classList.toggle('is-shown', this.hasValue() && !this.opt.disabled);
-      clear.setAttribute('aria-label', labels.clear);
-    }
+    this.els.clear?.classList.toggle('is-shown', this.hasValue() && !this.opt.disabled && !this.opt.readonly);
+    this.refreshNames();
+  }
+
+  /** The accessible names, in the field's language. */
+  private refreshNames(): void {
+    if (!this.els) return;
+    const { trigger, clear } = this.els;
+    const labels = resolveLabels(this.uiLang(), this.opt.labels);
+    clear?.setAttribute('aria-label', labels.clear);
     if (this.iconOnly && trigger) {
       // No field to fill — reflect the value via a tooltip + a "has value" state
       // (so the trigger can pick up an accent when a date is chosen).
-      trigger.setAttribute('aria-label', this.opt.placeholder || labels.openPicker);
+      const name = this.opt.inputAttrs?.['aria-label'] || this.opt.placeholder || labels.openPicker;
+      trigger.setAttribute('aria-label', String(name));
+      const text = this.text();
       if (text) trigger.setAttribute('title', text);
       else trigger.removeAttribute('title');
       trigger.classList.toggle('is-selected', this.hasValue());

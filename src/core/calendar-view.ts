@@ -18,6 +18,7 @@ import {
   makeISO,
   splitDateTime,
   isOutOfRange,
+  isBlocked,
   gregMonthNames,
   compareISO,
   MIN_DATE,
@@ -27,6 +28,7 @@ import type {
   CalendarType,
   Precision,
   PickerLabels,
+  PickerOptions,
   ISODate,
   HebrewParts,
   JewishEvent
@@ -44,6 +46,10 @@ export interface CalendarViewOptions {
   diaspora: boolean;
   min: ISODate | null;
   max: ISODate | null;
+  disabledDates?: PickerOptions['disabledDates'];
+  isDateDisabled?: PickerOptions['isDateDisabled'];
+  /** Browse only: nothing can be picked. */
+  readonly?: boolean;
   /** Selected date (ISO), or null when nothing is selected. */
   value: ISODate | null;
   /** Date to open on when there is no `value`. Default: today. */
@@ -159,6 +165,12 @@ export class CalendarView {
     this.root.dispatchEvent(new KeyboardEvent('keydown', { key, shiftKey, cancelable: true }));
   }
 
+  /** Change options in place, keeping the visible month and the selection. */
+  update(options: Partial<CalendarViewOptions>): void {
+    Object.assign(this.opt, options);
+    this.render();
+  }
+
   /** Update the highlighted range without changing the visible month. */
   setRange(start: ISODate | null, end: ISODate | null): void {
     this.opt.rangeStart = start;
@@ -241,7 +253,9 @@ export class CalendarView {
     this.moveTo(this.clampToLimits(d));
     // Only a move at the picker's own precision selects something; stepping
     // through the months / years sub-views of a day picker is just browsing.
-    if (this.gridView === this.baseView() && this.opt.markSelected !== false) {
+    // A blocked day can be walked over, but not selected.
+    const selects = this.gridView === this.baseView() && this.opt.markSelected !== false && !this.opt.readonly;
+    if (selects && this.canPick(toISO(this.greg))) {
       this.selected = this.getISO();
       this.render();
       if (this.opt.onChange) this.opt.onChange(this.selected);
@@ -259,8 +273,11 @@ export class CalendarView {
     return clampToMin(d);
   }
 
-  private isDisabled(first: ISODate, last: ISODate = first): boolean {
-    return isOutOfRange(first, last, this.opt.min, this.opt.max);
+  /** Whether a month / year cell is closed: it can't be picked, or — when it only
+   * leads to a finer view — it has no day inside [min, max]. */
+  private isUnitDisabled(date: Date, unit: 'month' | 'year'): boolean {
+    if (this.opt.precision === unit) return !this.canPick(toISO(date));
+    return isOutOfRange(...this.span(date, unit), this.opt.min, this.opt.max);
   }
 
   private span(d: Date, unit: 'month' | 'year'): [ISODate, ISODate] {
@@ -317,7 +334,7 @@ export class CalendarView {
     // this element — which would stop the native dblclick from ever firing.
     cell.onclick = (e) => {
       e.stopPropagation();
-      if (this.isDisabled(iso)) return;
+      if (this.opt.readonly || !this.canPick(iso)) return;
       this.activate(iso, () => {
         this.moveTo(parseISO(iso)!);
         this.commit();
@@ -340,9 +357,9 @@ export class CalendarView {
     single();
   }
 
-  /** Pick what the cursor stands on, unless it lies outside [min, max]. */
+  /** Pick what the cursor stands on, if it may be picked. */
   private commit(): void {
-    if (!this.canPick(toISO(this.greg))) return;
+    if (this.opt.readonly || !this.canPick(toISO(this.greg))) return;
     const iso = this.getISO();
     this.selected = iso;
     this.render(); // reflect the new selection in the DOM immediately
@@ -515,7 +532,10 @@ export class CalendarView {
       if (inMonth && this.opt.markSelected !== false && iso === this.selected) cell.classList.add('is-selected');
       if (iso === cursorISO) cell.classList.add('is-cursor');
       if (iso === todayISO) cell.classList.add('is-today');
-      if (this.isDisabled(iso)) cell.classList.add('is-disabled');
+      if (!this.canPick(iso)) {
+        cell.classList.add('is-disabled');
+        cell.setAttribute('aria-disabled', 'true');
+      }
       const gematria = hebDayGematria(gregToHebParts(date).day);
       cell.innerHTML = greg
         ? `<span class="hdp-num">${date.getDate()}</span><span class="hdp-gem-sm">${gematria}</span>`
@@ -613,7 +633,7 @@ export class CalendarView {
       ? gregMonthNames(this.opt.locale).map((n, i) => [n, makeGreg(year, i, this.greg.getDate())])
       : getMonthsForYear(year, this.opt.locale).map((m) => [m.name, hebToGreg(year, m.num, this.heb.day)!]);
     cells.forEach(([name, date]) => {
-      grid.appendChild(this.unitCell(name, date, 'month', this.isDisabled(...this.span(date, 'month'))));
+      grid.appendChild(this.unitCell(name, date, 'month', this.isUnitDisabled(date, 'month')));
     });
     this.root.appendChild(grid);
   }
@@ -634,11 +654,11 @@ export class CalendarView {
       'PgDn'
     );
     const grid = el('div', 'hdp-mygrid hdp-mygrid-y');
-    const limited = !!(this.opt.min || this.opt.max);
+    const limited = this.opt.precision === 'year' || !!(this.opt.min || this.opt.max);
     for (let y = start; y < start + YEAR_BLOCK; y++) {
       // years before the Hebrew epoch are visible but not selectable
       const date = y < this.firstYear() ? null : this.yearsAway(y - this.cursorYear());
-      const disabled = !date || (limited && this.isDisabled(...this.span(date, 'year')));
+      const disabled = !date || (limited && this.isUnitDisabled(date, 'year'));
       grid.appendChild(this.unitCell(this.yearText(y), date, 'year', disabled));
     }
     this.root.appendChild(grid);
@@ -778,7 +798,7 @@ export class CalendarView {
 }
 
 /** First and last day of the month / year that contains `d`, in a calendar. */
-function unitSpan(d: Date, unit: 'month' | 'year', type: CalendarType): [ISODate, ISODate] {
+export function unitSpan(d: Date, unit: 'month' | 'year', type: CalendarType): [ISODate, ISODate] {
   if (type === 'gregorian') {
     const y = d.getFullYear();
     if (unit === 'year') return [makeISO(y, 1, 1), makeISO(y, 12, 31)];
@@ -793,15 +813,18 @@ function unitSpan(d: Date, unit: 'month' | 'year', type: CalendarType): [ISODate
 }
 
 /** Whether a day may be picked: it — or, at a coarser precision, some day of its
- * month / year — lies inside [min, max]. */
+ * month / year — lies inside [min, max], and the app doesn't block it. */
 export function isPickable(
   iso: ISODate,
-  opt: { precision: Precision; type: CalendarType; min?: ISODate | null; max?: ISODate | null }
+  opt: { precision: Precision; type: CalendarType } & Pick<
+    PickerOptions,
+    'min' | 'max' | 'disabledDates' | 'isDateDisabled'
+  >
 ): boolean {
   const d = parseISO(iso);
   if (!d) return false;
   const [first, last] = opt.precision === 'day' ? [iso, iso] : unitSpan(d, opt.precision, opt.type);
-  return !isOutOfRange(first, last, opt.min, opt.max);
+  return !isOutOfRange(first, last, opt.min, opt.max) && !isBlocked(first, last, opt);
 }
 
 /** Snap a date to what a picker of this precision stores: the first day of its
@@ -834,6 +857,8 @@ function ensureTip(cell: HTMLElement): HTMLElement {
   // live inside it.
   const host = cell.closest('[popover], dialog') ?? document.body;
   if (tipEl.parentElement !== host) host.appendChild(tipEl);
+  // One above its own popup, whatever z-index that has.
+  tipEl.style.setProperty('--hdp-z-index', getComputedStyle(cell).getPropertyValue('--hdp-z-index'));
   return tipEl;
 }
 /** Hide the shared tooltip (e.g. on grid rebuild / keyboard navigation). */

@@ -238,3 +238,106 @@ test('attach() drives existing elements and leaves them in place on destroy', ()
   go.click();
   assert.equal(popups().length, 0, 'handlers are gone');
 });
+
+// ===== The field's own attributes =====
+
+test('name, id, required, autocomplete and inputAttrs land on the input, and change in place', () => {
+  const { host, field, input } = setup({ name: 'from', id: 'd1', required: true, inputAttrs: { 'data-x': 1, class: 'mine', hidden: false, 'aria-busy': false } });
+  const attr = (n) => input.getAttribute(n);
+  assert.deepEqual([attr('name'), attr('id'), attr('required'), attr('autocomplete'), attr('data-x'), attr('hidden'), attr('aria-busy')],
+    ['from', 'd1', '', 'off', '1', null, 'false']);
+  assert.equal(input.className, 'hdp-input mine');
+  input.focus();
+  field.update({ required: false, autocomplete: 'bday', inputAttrs: { 'aria-invalid': true } });
+  assert.deepEqual([attr('required'), attr('autocomplete'), attr('data-x'), attr('aria-invalid')], [null, 'bday', null, 'true']);
+  assert.equal(input.className, 'hdp-input');
+  field.setValue('2026-06-10');
+  assert.equal(attr('aria-invalid'), 'true', "the app's own mark stays");
+  assert.equal(popups().length, 1, 'the popup is still open');
+  assert.equal(host.querySelector('.hdp-input'), input);
+});
+
+test('attach() keeps the attributes the page gave its input', () => {
+  const box = hostEl('<input id="page" name="n" class="c" placeholder="p">');
+  const input = box.firstChild;
+  const field = new DateInput(G).attach({ anchor: box, input });
+  live.push(field);
+  field.update({ disabled: false });
+  assert.deepEqual(['id', 'name', 'class', 'placeholder'].map((n) => input.getAttribute(n)), ['page', 'n', 'c', 'p']);
+});
+
+test('the field says whether its calendar is open, and which one it is', () => {
+  const { field, input } = setup();
+  assert.equal(input.getAttribute('role'), 'combobox');
+  assert.equal(input.getAttribute('aria-expanded'), 'false');
+  field.open();
+  assert.equal(input.getAttribute('aria-expanded'), 'true');
+  assert.equal(input.getAttribute('aria-controls'), popups()[0].id);
+  field.close();
+  assert.equal(input.getAttribute('aria-expanded'), 'false');
+  assert.equal(input.hasAttribute('aria-controls'), false);
+});
+
+test('only a typeable field asks for an on-screen keyboard', () => {
+  assert.equal(setup(G).input.inputMode, 'numeric');
+  assert.equal(setup({ ...G, allowInput: false }).input.inputMode, 'none');
+  assert.equal(setup().input.inputMode, 'none');
+});
+
+test('readonly: focusable, but nothing opens, clears, types or pastes', () => {
+  const { host, field, input, picks } = setup({ ...G, value: '2026-06-10', readonly: true });
+  assert.deepEqual([input.readOnly, input.disabled], [true, false]);
+  input.focus();
+  input.click();
+  key(input, 'ArrowDown');
+  host.querySelector('.hdp-cal-icon').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  assert.equal(popups().length, 0);
+  assert.equal(host.querySelector('.hdp-clear').classList.contains('is-shown'), false);
+  assert.equal(paste(input, '11/06/2026').defaultPrevented, false);
+  assert.deepEqual(picks, []);
+  field.setReadonly(false);
+  field.open();
+  assert.equal(popups().length, 1);
+});
+
+// ===== Events, limits, values =====
+
+test('onOpen, onClear and onRangeStart', () => {
+  const log = [];
+  const { host, field, input } = setup({
+    ...G, mode: 'range', value: { start: '2026-06-10', end: '2026-06-20' }, rangeBehavior: 'restart',
+    onOpen: () => log.push('open'), onClear: () => log.push('clear'), onClose: (r) => log.push(r), onRangeStart: (d) => log.push(d)
+  });
+  input.click();
+  document.querySelector('.hdp-popup .hdp-cell[data-iso="2026-06-12"]').click();
+  assert.equal(input.value, '10/06/2026 – 20/06/2026', 'the field keeps the last whole range');
+  field.close();
+  host.querySelector('.hdp-clear').click();
+  field.open();
+  [...document.querySelectorAll('.hdp-popup .hdp-btn')].find((b) => b.textContent === 'נקה').click();
+  assert.deepEqual(log, ['open', '2026-06-12', 'api', 'clear', 'open', 'select'], 'clearing an empty field is not reported');
+});
+
+test('blocked days cannot be typed or pasted', () => {
+  const { input, picks } = setup({ ...G, isDateDisabled: (iso) => iso === '2026-06-13', disabledDates: ['2026-06-14'] });
+  type(input, '13/06/2026');
+  assert.equal(input.getAttribute('aria-invalid'), 'true');
+  paste(input, '2026-06-14');
+  assert.deepEqual(picks, []);
+  type(input, '15/06/2026');
+  assert.deepEqual(picks, ['2026-06-15']);
+});
+
+test('a Date value is shown by its local day', () => {
+  const { field, input } = setup({ ...G, value: new Date(2026, 5, 10, 0, 30) });
+  assert.equal(input.value, '10/06/2026');
+  field.setValue(new Date(2026, 5, 11, 23, 30));
+  assert.equal(input.value, '11/06/2026');
+  assert.equal(field.getValue(), '2026-06-11');
+});
+
+test('a field in a modal opens its popup inside it', () => {
+  const { input } = setup({ value: '2026-06-10' }, '<dialog open><p class="slot"></p></dialog>');
+  input.click();
+  assert.equal(popups()[0].parentElement, document.querySelector('dialog'));
+});

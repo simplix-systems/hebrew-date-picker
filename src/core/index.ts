@@ -2,6 +2,7 @@
 export { DatePicker } from './picker';
 export { DateInput, formatValue } from './date-input';
 export type { DateInputOptions, DateInputElements, FormatOptions } from './date-input';
+export { resultValue } from './value';
 export { CalendarView } from './calendar-view';
 export {
   setGlobalConfig,
@@ -58,6 +59,10 @@ export type {
   TimeStyle,
   PickerSize,
   ISODate,
+  DateValue,
+  PickerValue,
+  ISOValue,
+  RangeBehavior,
   HebrewParts,
   HebrewMonth,
   JewishEvent,
@@ -68,6 +73,8 @@ export type {
   RangePreset,
   PickerLabels,
   PickerOptions,
+  FieldOptions,
+  LiveOptions,
   CloseReason,
   GlobalConfig
 } from './types';

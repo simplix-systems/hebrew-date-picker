@@ -140,7 +140,7 @@ Add `import '@simplix-systems/hebrew-date-picker/style.css';` to your global sty
 
 Every option below is an attribute in kebab-case (`show-parasha`, `time-format`, `display-calendar`, `primary-color`…). A boolean attribute is on when present, and off with `="false"`. The element renders the calendar in place; `inline="false"` — or `icon-only` / `allow-input` — renders an input field instead.
 
-A range is written as JSON, `value='{"start":"2026-06-01","end":"2026-06-30"}'`, or set through the `.value` property. Custom `labels` are set through the `.labels` property. See `examples/demo.html` for a full showcase.
+A range is written as JSON, `value='{"start":"2026-06-01","end":"2026-06-30"}'`, or set through the `.value` property. Options that aren't text are properties: `.labels`, `.presets`, `.disabledDates`, `.isDateDisabled`, `.inputAttrs`, `.appendTo`. (`disabled-dates="2026-12-25, 2026-12-26"` works too.) See `examples/demo.html` for a full showcase.
 
 **No build tool?** Use the standalone global build with a classic `<script>` (works over `file://`):
 
@@ -181,8 +181,11 @@ Every option works as a prop (Vue/React/Svelte/Angular) and as a `DatePicker` co
 | `precision` | `'day' \| 'month' \| 'year'` | `'day'` | `'month'` shows only the month grid (pick whole months); `'year'` shows only the year grid (pick whole years). |
 | `inline` | `boolean` | `false` (Web Component: `true`) | Render the calendar in place, or an input field that opens it as a popup. |
 | `disabled` | `boolean` | `false` | Show the value without letting it be changed. Can be switched at any time. |
-| `value` | `string \| { start, end } \| null` | `null` | Initial value. ISO `"YYYY-MM-DD"`, with an optional time (`T` or a space); a `Z` / `+03:00` value is shown in local time. Object in range mode. |
+| `readonly` | `boolean` | `false` | Like `disabled`, but the field can still be focused and copied from, and an inline calendar can still be browsed. |
+| `value` | `string \| Date \| { start, end } \| null` | `null` | The value. ISO `"YYYY-MM-DD"`, with an optional time (`T` or a space); a `Z` / `+03:00` value and a `Date` are shown in local time. Object in range mode. What comes back is always ISO strings, or `null` when empty. |
 | `min` / `max` | `string \| null` | `null` | Earliest / latest selectable date (ISO) — for clicking, the keyboard, typing, pasting, “Today” and the presets alike. |
+| `disabledDates` | `Array<string \| { start, end }>` | — | Days, or spans of days, that can't be picked. |
+| `isDateDisabled` | `(iso) => boolean` | — | The same as a rule, see [Blocking days](#blocking-days). |
 | `highlightShabbat` | `boolean` | `true` | Tint Saturdays. |
 | `highlightHolidays` | `boolean` | `true` | Mark religious holidays + show tooltips. |
 | `showParasha` | `boolean` | `true` | Show the weekly Torah portion on Shabbat. |
@@ -203,22 +206,50 @@ Every option works as a prop (Vue/React/Svelte/Angular) and as a `DatePicker` co
 | `size` | `'sm' \| 'md' \| 'lg'` | `'md'` | Overall picker size. |
 | `compact` | `boolean` | `false` | Minimal layout: hides the secondary date, subtitle and preview. |
 | `closeOnSelect` | `boolean` | `true` | Close the popup when a day is picked (ignored when `time` is on — confirm with OK). |
+| `rangeBehavior` | `'adjust' \| 'restart'` | `'adjust'` | Range mode: what a click does once the range is complete. `'adjust'` moves the start (in the start calendar) or the end (in the end calendar). `'restart'` starts a new range, and the next click completes it. |
+| `singleDayRange` | `boolean` | `false` | Range mode: closing after one click takes that day as both start and end. Otherwise an unfinished range is dropped. `Esc` always drops it. |
+| `emitPartial` | `boolean` | `false` | Range mode: also report a range with only one day so far, as `{ start, end: '' }`. |
 | `presets` | `boolean \| RangePreset[]` | `false` | Range mode: quick-range sidebar (today, yesterday, last 7/30 days, this/last month, this/last year + custom). "This month" / "last month/year" are full Hebrew/civil spans (on the Hebrew tab: 1 Tishrei → 29 Elul); "this year" is a rolling window — same day one year back → today. Pass an array of `{ label, range }` to customize. |
 | `iconOnly` | `boolean` | `false` | Input mode: render just a calendar-icon button instead of a text field (a trigger, no visible/typed value). |
 | `allowInput` | `boolean` | `true` | Input mode: allow free date typing in the field (only ever applies to a Gregorian day, single). When on, clicking the field opens the picker with the caret ready and keeps the field visible; `false` = click-to-open only. |
 | `openOnInputClick` | `boolean` | `true` | Input mode, Gregorian display: `false` = only the calendar icon opens the picker. |
+| `name`, `id`, `autocomplete`, `required`, `placeholder` | | `autocomplete`: `'off'` | Input mode: attributes of the field itself, so `<label for>` works. A form submits the text as shown, not the ISO value. In Angular and the Web Component the id is `inputId` / `input-id`. |
+| `inputAttrs` | `object` | — | Input mode: any other attribute of the field, e.g. `{ 'aria-describedby': 'hint' }`. In Vue and React, `aria-*` attributes go to the field by themselves. |
+| `appendTo` | `HTMLElement \| string` | the page, or the dialog around the field | Popup: where it is added (an element or a selector). |
+| `zIndex` | `number` | `9999` | Popup: its `z-index`. For all of them at once: `setGlobalConfig({ zIndex })`, or `--hdp-z-index` on `:root`. |
 | `labels` | `Partial<PickerLabels>` | — | Override any visible text (see below). |
-
-The core `DatePicker` / `DateInput` classes also take `onSelect(result)`, `onClose(reason)` — `'select'`, `'escape'`, `'tab'`, `'outside'` or `'api'` — and `appendTo` (where the popup is added; by default the page, or the dialog the field is in). At runtime: `setValue()`, `setLang()`, `setTheme()`, `setDisabled()`, `close()`, `destroy()`.
 
 **Events / binding**
 
-- Vue: `v-model` + `@change="(result) => …"`.
-- React: `onChange={(value, result) => …}`.
-- Svelte: `bind:value` + `on:change`.
-- Angular: `[(value)]` (also implements `ControlValueAccessor`, so it works with `formControlName`) + `(change)`.
+| | Value | Range started | Cleared | Opened | Closed |
+| --- | --- | --- | --- | --- | --- |
+| Vue | `v-model`, `@change` (the result) | `@range-start` | `@clear` | `@open` | `@close` |
+| React | `onChange(value, result)` | `onRangeStart` | `onClear` | `onOpen` | `onClose` |
+| Svelte | `bind:value`, `on:change` | `on:rangeStart` | `on:clear` | `on:open` | `on:close` |
+| Angular | `[(value)]` or `formControlName`, `(change)` | `(rangeStart)` | `(clear)` | `(open)` | `(close)` |
+| Web Component | `.value`, `change` | `range-start` | `clear` | `open` | `close` |
+| Core | `onSelect(result)` | `onRangeStart` | `onClear` | `onOpen` | `onClose` |
 
-The emitted **result** is `{ iso, type }` for a single date, or `{ start, end, type }` for a range, where `type` is the calendar that was active.
+- The value is an ISO string, `{ start, end }` in range mode, or `null` when it was cleared.
+- The **result** is `{ iso, type }`, or `{ start, end, type }` for a range (empty strings when cleared), where `type` is the calendar that was active.
+- A range is reported once, when both days are picked. "Range started" gives the first day.
+- "Closed" gives the reason: `'select'`, `'escape'`, `'tab'`, `'outside'` or `'api'`.
+
+The core `DatePicker` / `DateInput` can be driven at runtime with `setValue()`, `setLang()` (`DatePicker`), `setTheme()` (`DatePicker`), `setDisabled()`, `setReadonly()`, `update()`, `close()` and `destroy()`. `update({ … })` changes `presets`, `disabledDates`, `isDateDisabled`, `appendTo`, `zIndex` and the field's attributes without closing an open popup. The wrappers do that by themselves.
+
+### Blocking days
+
+```js
+import { parseISO, getHoliday } from '@simplix-systems/hebrew-date-picker';
+
+// No Shabbat and no Yom Tov
+const isDateDisabled = (iso) => {
+  const day = parseISO(iso);
+  return day.getDay() === 6 || getHoliday(day)?.type === 'yomtov';
+};
+```
+
+Blocked days can't be clicked, typed, pasted or picked from the keyboard. A range may pass over them, but can't start or end on one; a preset is shortened to its free part. At month / year precision the rule is asked about the first day of the month / year.
 
 ### Month-only example
 
@@ -240,7 +271,7 @@ for Hebrew).
 
 ```html
 <HebrewDatePicker v-model="range" mode="range" />
-<!-- range === { start: "2026-06-01", end: "2026-06-30" } -->
+<!-- range === { start: "2026-06-01", end: "2026-06-30" }, or null when cleared -->
 ```
 
 ---
@@ -301,7 +332,7 @@ export default defineNuxtPlugin(() => {
 
 ### Overridable labels
 
-`gregorianTab`, `hebrewTab`, `today`, `clear`, `confirm`, `rangeStart`, `rangeEnd`, `pickMonth`, `pickYear`, `prevMonth`, `nextMonth`, `prevYear`, `nextYear`, `jumpPrevYear`, `jumpNextYear`, `hebrewPreview`, `gregorianPreview`, `openPicker` (accessible name of the icon button), `presetToday`, `presetYesterday`, `presetLast7Days`, `presetLast30Days`, `presetThisMonth`, `presetLastMonth`, `presetThisYear`, `presetLastYear`, `presetCustom`, `weekdays` (array of 7, Sunday-first).
+`gregorianTab`, `hebrewTab`, `today`, `clear`, `confirm`, `rangeStart`, `rangeEnd`, `pickMonth`, `pickYear`, `prevMonth`, `nextMonth`, `prevYear`, `nextYear`, `jumpPrevYear`, `jumpNextYear`, `hebrewPreview`, `gregorianPreview`, `openPicker` (accessible name of the icon button), `popupTitle` (accessible name of the popup), `presetToday`, `presetYesterday`, `presetLast7Days`, `presetLast30Days`, `presetThisMonth`, `presetLastMonth`, `presetThisYear`, `presetLastYear`, `presetCustom`, `weekdays` (array of 7, Sunday-first).
 
 Global labels belong to the global `lang`; a picker in the other language keeps its own.
 
@@ -329,6 +360,7 @@ Override any CSS variable on the `.hdp` root, or add the `hdp-dark` class.
 | `--hdp-shabbat-bg` | Shabbat day background |
 | `--hdp-holiday` | Holiday text/marker color |
 | `--hdp-radius` / `--hdp-radius-sm` | Corner radii |
+| `--hdp-z-index` | `z-index` of the popups (set it on `:root`; 9999 when unset) |
 | `--hdp-row-h` | Day-grid row height (≈50px at `md`); the months/years grids follow it so the popup keeps a stable height. |
 
 ---

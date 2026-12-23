@@ -37,6 +37,22 @@ export type Theme = 'light' | 'dark' | 'auto';
 /** A date encoded as a local "YYYY-MM-DD" ISO string (no timezone). */
 export type ISODate = string;
 
+/** A date given to a picker. A `Date` stands for the day it shows in local time. */
+export type DateValue = ISODate | Date;
+
+/** A value given to a picker. */
+export type PickerValue = DateValue | { start: DateValue; end: DateValue } | null;
+
+/** A value reported by a wrapper: always ISO strings, `null` when empty. */
+export type ISOValue = ISODate | { start: ISODate; end: ISODate } | null;
+
+/**
+ * What a click does once a range is complete:
+ * - 'adjust'  — in the start calendar it moves the start, in the end calendar the end
+ * - 'restart' — it starts a new range, and the next click completes it
+ */
+export type RangeBehavior = 'adjust' | 'restart';
+
 /** Parts of a Hebrew date. `month` is its identifier, e.g. "Tishri", "Adar I". */
 export interface HebrewParts {
   year: number;
@@ -125,6 +141,8 @@ export interface PickerLabels {
   gregorianPreview: string;
   /** Accessible name of the button that opens the picker (input layer). */
   openPicker: string;
+  /** Accessible name of the popup itself. */
+  popupTitle: string;
   /** Quick-range preset labels (range-mode sidebar, `presets` option). */
   presetToday: string;
   presetYesterday: string;
@@ -148,14 +166,29 @@ export interface PickerOptions {
   precision?: Precision;
   /** Render inline into the host element instead of as a popup. */
   inline?: boolean;
-  /** Initial value(s). ISO string, or {start,end} for range mode. */
-  value?: ISODate | { start: ISODate; end: ISODate } | null;
+  /** Initial value(s). ISO string or `Date`, or {start,end} of them for range mode. */
+  value?: PickerValue;
   /** Earliest selectable date (ISO). Day-level: a time part is ignored. */
   min?: ISODate | null;
   /** Latest selectable date (ISO). Day-level: a time part is ignored. */
   max?: ISODate | null;
+  /**
+   * Days that can't be picked: ISO dates and / or { start, end } spans. A range may
+   * still pass over them — only its two ends have to be free.
+   */
+  disabledDates?: Array<ISODate | { start: ISODate; end: ISODate }>;
+  /**
+   * Whether a day can't be picked, e.g. `(iso) => parseISO(iso).getDay() === 6`.
+   * At month / year precision it is asked about the first day of the month / year.
+   */
+  isDateDisabled?: (iso: ISODate) => boolean;
   /** Show the value but don't let the user change it. Default false. */
   disabled?: boolean;
+  /**
+   * Like `disabled`, but the field can still be focused, read and copied from, and
+   * an inline calendar can still be browsed. Default false.
+   */
+  readonly?: boolean;
   /** Highlight Saturdays (Shabbat). Default: from global config. */
   highlightShabbat?: boolean;
   /** Mark Jewish holidays (religious only — never State holidays). Default: from global config. */
@@ -223,6 +256,20 @@ export interface PickerOptions {
    * customize the items. Default false.
    */
   presets?: boolean | RangePreset[];
+  /** Range mode: what a click does once the range is complete. Default 'adjust'. */
+  rangeBehavior?: RangeBehavior;
+  /**
+   * Range mode: also report a range that has only one end so far, as
+   * `{ start, end: '' }`. Default false — a range is reported when it is complete;
+   * use `onRangeStart` to know about the first click.
+   */
+  emitPartial?: boolean;
+  /**
+   * Range mode: closing the popup (or pressing OK) after picking only one day takes
+   * that day as both ends. Default false — the unfinished range is dropped. Esc
+   * always drops it.
+   */
+  singleDayRange?: boolean;
   /** Input-field layer only (DateInput / wrappers): does clicking the input open the
    * picker? Honored for a Gregorian display (Hebrew always opens). When off, the
    * calendar icon (or ↓ in the field) opens it. Default true. */
@@ -255,17 +302,48 @@ export interface PickerOptions {
    */
   autoFocus?: boolean;
   /**
-   * Popup only (advanced): element the panel is appended to. Default: the modal
-   * dialog around the anchor when there is one, otherwise `document.body`.
+   * Popup only: element (or a selector of one) the panel is appended to. Default:
+   * the modal dialog around the anchor when there is one, otherwise `document.body`.
    */
-  appendTo?: HTMLElement | null;
+  appendTo?: HTMLElement | string | null;
+  /** Popup only: its z-index. Default 9999, or the `--hdp-z-index` CSS variable. */
+  zIndex?: number | null;
   /** Override any visible label. */
   labels?: Partial<PickerLabels>;
   /** Called whenever a value is committed. */
   onSelect?: (result: PickerResult) => void;
+  /** Range mode: called when the first day of a new range is picked. */
+  onRangeStart?: (start: ISODate) => void;
+  /** Called when the user empties the value (after `onSelect`). */
+  onClear?: () => void;
+  /** Called when the popup opens (popup mode only). */
+  onOpen?: () => void;
   /** Called when the popup closes (popup mode only), with what closed it. */
   onClose?: (reason: CloseReason) => void;
 }
+
+/** The input field's own attributes (DateInput / wrappers in field mode). */
+export interface FieldOptions {
+  /** Placeholder shown when empty. */
+  placeholder?: string;
+  /** `name` of the field. A form submits the text as shown, not the ISO value. */
+  name?: string;
+  /** `id` of the field, for `<label for>`. */
+  id?: string;
+  /** `autocomplete` of the field. Default 'off'. */
+  autocomplete?: string;
+  /** Whether a form needs a value. */
+  required?: boolean;
+  /** Any other attribute of the field, e.g. `{ 'aria-describedby': 'hint' }`. */
+  inputAttrs?: Record<string, string | number | boolean | null | undefined>;
+}
+
+/** Options that `update()` changes in place, without closing an open popup. */
+export type LiveOptions = FieldOptions &
+  Pick<
+    PickerOptions,
+    'disabled' | 'readonly' | 'presets' | 'disabledDates' | 'isDateDisabled' | 'appendTo' | 'zIndex'
+  >;
 
 /** What closed a popup: a pick / OK / Clear, Esc, Tab past the last control,
  * focus or a click elsewhere, or a programmatic `close()`. */
@@ -306,6 +384,14 @@ export interface GlobalConfig {
   compact: boolean;
   /** Close popup on pick. Default true. */
   closeOnSelect: boolean;
+  /** Range mode: what a click does once the range is complete. Default 'adjust'. */
+  rangeBehavior: RangeBehavior;
+  /** Range mode: report half a range too. Default false. */
+  emitPartial: boolean;
+  /** Range mode: one picked day counts as a whole range. Default false. */
+  singleDayRange: boolean;
+  /** z-index of the popups. Default: 9999 / the `--hdp-z-index` CSS variable. */
+  zIndex: number | null;
   /** BCP-47 locale used for Gregorian month names + previews. Default 'he-IL'. */
   locale: string;
   labels: PickerLabels;
