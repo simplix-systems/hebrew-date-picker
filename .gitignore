@@ -4,3 +4,5 @@ dist/
 .DS_Store
 .cache/
 lib-cjs/
+.angular-build/
+.svelte-kit/

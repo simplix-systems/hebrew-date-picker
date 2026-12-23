@@ -11,10 +11,11 @@ const fmtNum = new Intl.DateTimeFormat('en-u-ca-hebrew', {
   year: 'numeric'
 });
 
-function hebMonthFmt(): Intl.DateTimeFormat {
-  return new Intl.DateTimeFormat(getGlobalConfig().locale + '-u-ca-hebrew', {
+const monthFmtCache: Record<string, Intl.DateTimeFormat> = {};
+function hebMonthFmt(locale: string): Intl.DateTimeFormat {
+  return (monthFmtCache[locale] ??= new Intl.DateTimeFormat(locale + '-u-ca-hebrew', {
     month: 'long'
-  });
+  }));
 }
 
 // ===== Gematria =====
@@ -98,24 +99,35 @@ export function gregToHebParts(date: Date): HebrewParts {
 
 /** Localized long month name for a Gregorian Date, e.g. "ניסן".
  * Normalizes the double-vav spelling to a single vav (חשוון→חשון, סיוון→סיון). */
-export function hebMonthName(date: Date): string {
-  return hebMonthFmt().format(date).replace(/וון/g, 'ון');
+export function hebMonthName(date: Date, locale: string = getGlobalConfig().locale): string {
+  return hebMonthFmt(locale).format(date).replace(/וון/g, 'ון');
 }
 
 /** Full Hebrew label, e.g. "ט״ו ניסן תשפ״ו". */
-export function hebFullString(date: Date): string {
+export function hebFullString(date: Date, locale?: string): string {
   const p = gregToHebParts(date);
-  return `${hebDayGematria(p.day)} ${hebMonthName(date)} ${hebYearGematria(p.year)}`;
+  return `${hebDayGematria(p.day)} ${hebMonthName(date, locale)} ${hebYearGematria(p.year)}`;
 }
 
-// ===== Year structure (cached per Hebrew year) =====
-const yearCache: Record<number, { months: HebrewMonth[]; leap: boolean }> = {};
-
-/** Build (and cache) the month list for a Hebrew year. */
-export function buildYear(hebYear: number): {
+// ===== Year structure (cached per Hebrew year; month names per locale) =====
+interface HebrewYear {
   months: HebrewMonth[];
   leap: boolean;
-} {
+}
+const yearCache: Record<number, HebrewYear> = {};
+const namedCache: Record<string, HebrewYear> = {};
+
+/** The month list for a Hebrew year, with month names in `locale` (default: the
+ * global config's). */
+export function buildYear(hebYear: number, locale: string = getGlobalConfig().locale): HebrewYear {
+  return (namedCache[`${hebYear}|${locale}`] ??= {
+    leap: yearStructure(hebYear).leap,
+    months: yearStructure(hebYear).months.map((m) => ({ ...m, name: hebMonthName(m.firstGreg, locale) }))
+  });
+}
+
+/** The locale-independent structure of a Hebrew year. */
+function yearStructure(hebYear: number): HebrewYear {
   if (yearCache[hebYear]) return yearCache[hebYear];
   const baseGreg = hebYear - 3761;
   // Iterate at local noon and step with setDate() so Daylight-Saving-Time
@@ -148,7 +160,7 @@ export function buildYear(hebYear: number): {
       if (cur) months.push(cur);
       cur = {
         num: p.month,
-        name: hebMonthName(d),
+        name: '', // localized on the way out — see getMonthsForYear()
         firstGreg: new Date(d),
         days: 1
       };
@@ -168,8 +180,7 @@ export function hebToGreg(
   monthNum: string,
   day: number
 ): Date | null {
-  const info = buildYear(hebYear);
-  const m = info.months.find((mm) => mm.num === monthNum);
+  const m = yearStructure(hebYear).months.find((mm) => mm.num === monthNum);
   if (!m) return null;
   const clamped = Math.max(1, Math.min(m.days, day));
   const d = new Date(m.firstGreg);
@@ -177,16 +188,27 @@ export function hebToGreg(
   return d;
 }
 
-export function getMonthsForYear(hebYear: number): HebrewMonth[] {
-  return buildYear(hebYear).months;
+export function getMonthsForYear(hebYear: number, locale?: string): HebrewMonth[] {
+  return buildYear(hebYear, locale).months;
 }
 
 export function isLeapYear(hebYear: number): boolean {
-  return buildYear(hebYear).leap;
+  return yearStructure(hebYear).leap;
+}
+
+/** The same month in another Hebrew year. Across a leap/common boundary the real
+ * Adar (where Purim falls) is kept: Adar ↔ Adar II, and Adar I → Adar. */
+export function sameHebMonthInYear(hebYear: number, monthNum: string): HebrewMonth {
+  const months = yearStructure(hebYear).months;
+  return (
+    months.find((m) => m.num === monthNum) ??
+    months.find((m) => m.num === (monthNum === 'Adar' ? 'Adar II' : 'Adar')) ??
+    months[0]
+  );
 }
 
 /** Month+year header in gematria, e.g. "תשרי תשפ״ו". */
-export function hebMonthYearLabel(date: Date): string {
+export function hebMonthYearLabel(date: Date, locale?: string): string {
   const p = gregToHebParts(date);
-  return `${hebMonthName(date)} ${hebYearGematria(p.year)}`;
+  return `${hebMonthName(date, locale)} ${hebYearGematria(p.year)}`;
 }

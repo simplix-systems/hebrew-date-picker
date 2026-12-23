@@ -5,7 +5,6 @@ export default defineConfig({
     'core/index': 'src/core/index.ts',
     'vue/index': 'src/vue/index.ts',
     'react/index': 'src/react/index.tsx',
-    'angular/index': 'src/angular/index.ts',
     'webcomponent/index': 'src/webcomponent/index.ts'
   },
   format: ['esm', 'cjs'],
@@ -14,8 +13,8 @@ export default defineConfig({
   sourcemap: true,
   clean: true,
   treeshake: true,
-  // Frameworks are peer deps - never bundle them.
-  external: ['vue', 'react', 'react-dom', 'react/jsx-runtime', 'svelte', '@angular/core', '@angular/forms'],
+  // Frameworks are peer deps - never bundle them. Angular has its own build.
+  external: ['vue', 'react', 'react-dom', 'react/jsx-runtime', 'svelte'],
   outExtension({ format }) {
     return { js: format === 'cjs' ? '.cjs' : '.js' };
   }

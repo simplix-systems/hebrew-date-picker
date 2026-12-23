@@ -4,6 +4,7 @@
 // 5782 Israel/Diaspora divergence (8th-day Pesach on Shabbat).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { getParasha, getDayEvents, hebToGreg, buildYear } from '../lib-cjs/core/index.js';
 
 const PARASHOT = [
@@ -91,6 +92,26 @@ test('every Shabbat is labeled (parasha or festival)', () => {
         const sh = getDayEvents(d, { diaspora: dia }).find((e) => e.type === 'shabbat');
         assert.ok(sh, `unlabeled Shabbat ${d.toDateString()}`);
       }
+    }
+  }
+});
+
+// Which pairs are read together each year, 5780-5830, generated from @hebcal/core.
+// { "5785": { "il": [27, …], "diaspora": […] } } — the number of a pair's first parasha.
+test('joined parashot match hebcal, 5780-5830, Israel + Diaspora', () => {
+  const joined = JSON.parse(readFileSync(new URL('./fixtures/joined-parashot.json', import.meta.url), 'utf8'));
+  for (const [year, want] of Object.entries(joined)) {
+    for (const diaspora of [false, true]) {
+      const months = buildYear(+year).months;
+      const d = new Date(months[0].firstGreg);
+      const end = buildYear(+year + 1).months[0].firstGreg;
+      const got = new Set();
+      for (; d < end; d.setDate(d.getDate() + 1)) {
+        if (d.getDay() !== 6) continue;
+        const name = getParasha(d, { diaspora });
+        if (name?.includes('-')) got.add(idxOf(name.split('-')[0].trim()));
+      }
+      assert.deepEqual([...got].sort((a, b) => a - b), diaspora ? want.diaspora : want.il, `${year} ${diaspora ? 'diaspora' : 'Israel'}`);
     }
   }
 });

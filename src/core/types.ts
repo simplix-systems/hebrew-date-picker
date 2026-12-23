@@ -27,6 +27,10 @@ export type PickerSize = 'sm' | 'md' | 'lg';
 /** Built-in UI language (selects the label preset + default locale). */
 export type Lang = 'he' | 'en';
 
+/** A `lang` option value: a fixed language, or 'auto' to follow the page
+ * (nearest `[lang]`, then `<html lang>`, else Hebrew). */
+export type LangOption = Lang | 'auto';
+
 /** Color theme: 'light' (default), 'dark', or 'auto' (follow the OS/browser). */
 export type Theme = 'light' | 'dark' | 'auto';
 
@@ -118,6 +122,8 @@ export interface PickerLabels {
   jumpNextYear: string;
   hebrewPreview: string;
   gregorianPreview: string;
+  /** Accessible name of the button that opens the picker (input layer). */
+  openPicker: string;
   /** Quick-range preset labels (range-mode sidebar, `presets` option). */
   presetToday: string;
   presetYesterday: string;
@@ -133,7 +139,7 @@ export interface PickerLabels {
 
 /** Options that configure a single picker instance. */
 export interface PickerOptions {
-  /** Default / primary calendar. Default: 'gregorian'. */
+  /** Default / primary calendar. Default: 'hebrew'. */
   calendar?: CalendarType;
   /** Single date or range. Default: 'single'. */
   mode?: SelectionMode;
@@ -143,10 +149,12 @@ export interface PickerOptions {
   inline?: boolean;
   /** Initial value(s). ISO string, or {start,end} for range mode. */
   value?: ISODate | { start: ISODate; end: ISODate } | null;
-  /** Earliest selectable date (ISO). */
+  /** Earliest selectable date (ISO). Day-level: a time part is ignored. */
   min?: ISODate | null;
-  /** Latest selectable date (ISO). */
+  /** Latest selectable date (ISO). Day-level: a time part is ignored. */
   max?: ISODate | null;
+  /** Show the value but don't let the user change it. Default false. */
+  disabled?: boolean;
   /** Highlight Saturdays (Shabbat). Default: from global config. */
   highlightShabbat?: boolean;
   /** Mark Jewish holidays (religious only — never State holidays). Default: from global config. */
@@ -155,8 +163,8 @@ export interface PickerOptions {
   showParasha?: boolean;
   /**
    * Show the leading/trailing days of the previous and next month (greyed, but
-   * still selectable). When off (default), those cells are blank and the grid
-   * shows only the rows it needs (5 normally, 6 for months that overflow).
+   * still selectable). Default true. When off, those cells are blank. Either way
+   * the grid shows only the rows it needs (5, or 6 for months that overflow).
    */
   outsideDays?: boolean;
   /**
@@ -180,8 +188,14 @@ export interface PickerOptions {
   timeFormat?: TimeFormat;
   /** Time picker style: 'normal' (dropdowns) or 'mobile' (analog clock). Default 'normal'. */
   timeStyle?: TimeStyle;
-  /** Built-in UI language ('he' default | 'en'). Selects labels + default locale; `labels`/`locale` still override. */
-  lang?: Lang;
+  /**
+   * UI language: 'he' (default), 'en', or 'auto' to follow the page's language
+   * (also when it changes at runtime). Selects labels, direction and the default
+   * locale; `labels` / `locale` still override.
+   */
+  lang?: LangOption;
+  /** BCP-47 locale for month names + previews. Default: from `lang` / global config. */
+  locale?: string;
   /** Round (circular) day cells instead of square. Default false. */
   rounded?: boolean;
   /**
@@ -209,7 +223,8 @@ export interface PickerOptions {
    */
   presets?: boolean | RangePreset[];
   /** Input-field layer only (DateInput / wrappers): does clicking the input open the
-   * picker? Honored for a Gregorian display (Hebrew always opens). Default true. */
+   * picker? Honored for a Gregorian display (Hebrew always opens). When off, the
+   * calendar icon (or ↓ in the field) opens it. Default true. */
   openOnInputClick?: boolean;
   /**
    * Input-field layer only: render just a calendar-icon button instead of a text
@@ -222,14 +237,14 @@ export interface PickerOptions {
    * effect for a Gregorian display in single day mode (Hebrew/range/month/year
    * are never typeable). Default true. When on, clicking the field opens the
    * picker with the caret ready AND positions the calendar so the field stays
-   * visible (the calendar may overflow the viewport — scroll to see the rest).
+   * visible (scroll to see the rest of the calendar).
    * When off, the field is click-to-open only.
    */
   allowInput?: boolean;
   /**
-   * Popup only (advanced, set automatically by the input layer): position the
-   * panel fully above/below the anchor and let it overflow the viewport so the
-   * anchor (a typeable input) is never covered. Default false.
+   * Popup only (advanced, set automatically by the input layer): prefer opening
+   * below the anchor so a typeable input stays in view above the calendar.
+   * Default false.
    */
   keepAnchorVisible?: boolean;
   /**
@@ -238,13 +253,22 @@ export interface PickerOptions {
    * the anchor — e.g. a typeable input whose caret must stay put. Default true.
    */
   autoFocus?: boolean;
+  /**
+   * Popup only (advanced): element the panel is appended to. Default: the modal
+   * dialog around the anchor when there is one, otherwise `document.body`.
+   */
+  appendTo?: HTMLElement | null;
   /** Override any visible label. */
   labels?: Partial<PickerLabels>;
   /** Called whenever a value is committed. */
   onSelect?: (result: PickerResult) => void;
-  /** Called when the popup closes (popup mode only). */
-  onClose?: () => void;
+  /** Called when the popup closes (popup mode only), with what closed it. */
+  onClose?: (reason: CloseReason) => void;
 }
+
+/** What closed a popup: a pick / OK / Clear, Esc, Tab past the last control,
+ * focus or a click elsewhere, or a programmatic `close()`. */
+export type CloseReason = 'select' | 'escape' | 'tab' | 'outside' | 'api';
 
 /** Global defaults applied to every picker unless overridden per-instance. */
 export interface GlobalConfig {
@@ -253,7 +277,7 @@ export interface GlobalConfig {
   highlightHolidays: boolean;
   showParasha: boolean;
   showTooltips: boolean;
-  /** Show previous/next month days in the grid (greyed, selectable). Default false. */
+  /** Show previous/next month days in the grid (greyed, selectable). Default true. */
   outsideDays: boolean;
   /** Diaspora custom (2-day Yom Tov + Diaspora parashot). Default false. */
   diaspora: boolean;
@@ -267,8 +291,8 @@ export interface GlobalConfig {
   timeFormat: TimeFormat;
   /** Default time picker style. Default 'normal'. */
   timeStyle: TimeStyle;
-  /** Built-in UI language. Default 'he'. */
-  lang: Lang;
+  /** UI language ('auto' follows the page). Default 'he'. */
+  lang: LangOption;
   /** Round (circular) day cells by default. Default false. */
   rounded: boolean;
   /** Draw a border around the header nav/pills by default. Default true. */

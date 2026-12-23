@@ -1,12 +1,13 @@
 // picker.ts - The DatePicker controller: tabs, single/range, popup/inline,
 // action bar, value management. Wraps one or two CalendarView grids.
-import { CalendarView, removeTip } from './calendar-view';
+import { CalendarView, removeTip, snapToPrecision } from './calendar-view';
 import { buildClockTime } from './time-clock';
-import { getGlobalConfig, DEFAULT_LABELS_EN } from './config';
-import { toISO, compareISO } from './dates';
-import { gregToHebParts, getMonthsForYear, hebToGreg } from './hebrew';
+import { getGlobalConfig, resolveLang, resolveLabels, resolveLocale, watchPageLang } from './config';
+import { toISO, parseISO, compareISO, splitDateTime, isOutOfRange } from './dates';
+import { gregToHebParts, getMonthsForYear, hebToGreg, sameHebMonthInYear } from './hebrew';
 import type {
   CalendarType,
+  CloseReason,
   PickerOptions,
   PickerLabels,
   PickerResult,
@@ -18,6 +19,7 @@ import type {
   TimeStyle,
   PickerSize,
   Lang,
+  LangOption,
   Theme
 } from './types';
 
@@ -28,6 +30,7 @@ interface Resolved {
   inline: boolean;
   min: ISODate | null;
   max: ISODate | null;
+  disabled: boolean;
   highlightShabbat: boolean;
   highlightHolidays: boolean;
   showParasha: boolean;
@@ -51,45 +54,74 @@ interface Resolved {
   labels: PickerLabels;
   locale: string;
   onSelect?: (r: PickerResult) => void;
-  onClose?: () => void;
+  onClose?: (reason: CloseReason) => void;
 }
 
-/**
- * Choose black or white text to sit ON a background color, by its YIQ
- * luminance (per the classic contrast heuristic). Resolves any CSS color
- * (hex / rgb / named) via a throwaway element; falls back to white.
- */
+/** Any CSS color → [r, g, b] (0–255), or null. Modern color functions (oklch,
+ * color-mix, …) don't compute to rgb(), so those are painted and read back. */
+function toRGB(color: string): number[] | null {
+  const probe = document.createElement('span');
+  probe.style.color = color;
+  document.body.appendChild(probe);
+  const computed = getComputedStyle(probe).color;
+  probe.remove();
+  if (/^rgba?\(/.test(computed)) return (computed.match(/[\d.]+/g) || []).slice(0, 3).map(Number);
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 1;
+  const ctx = canvas.getContext('2d');
+  if (!ctx || !computed) return null;
+  ctx.fillStyle = computed;
+  ctx.fillRect(0, 0, 1, 1);
+  return Array.from(ctx.getImageData(0, 0, 1, 1).data.slice(0, 3));
+}
+
+/** Choose dark or white text to sit ON a background color, by its YIQ luminance
+ * (the classic contrast heuristic). Falls back to white. */
 function onPrimaryColor(color: string): string {
   try {
-    if (typeof document === 'undefined') return '#ffffff';
-    const probe = document.createElement('span');
-    probe.style.color = color;
-    document.body.appendChild(probe);
-    const rgb = getComputedStyle(probe).color;
-    probe.remove();
-    const m = rgb.match(/\d+(\.\d+)?/g);
-    if (!m || m.length < 3) return '#ffffff';
-    const [r, g, b] = m.map(Number);
-    const yiq = (r * 299 + g * 587 + b * 114) / 1000;
+    const rgb = toRGB(color);
+    if (!rgb || rgb.length < 3) return '#ffffff';
+    const yiq = (rgb[0] * 299 + rgb[1] * 587 + rgb[2] * 114) / 1000;
     return yiq >= 150 ? '#111827' : '#ffffff';
   } catch {
     return '#ffffff';
   }
 }
 
+/** The popup currently open on each anchor, so a second open() replaces it. */
+const openOn = new WeakMap<HTMLElement, DatePicker>();
+/** Anchor being given focus back after a close. Its own focus handler commonly
+ * opens the picker, which must not happen for this focus. */
+let returningFocusTo: HTMLElement | null = null;
+
+const TAB_STOPS = 'button, input, select, [tabindex]';
+/** Smallest useful popup height before it is allowed to cover its anchor. */
+const MIN_POPUP_H = 300;
+/** Popup distance from the anchor / from the viewport edges. */
+const GAP = 6;
+const EDGE = 8;
+
 export class DatePicker {
   private opt: Resolved;
+  /** Options as given — instance `labels` / `locale` survive a language switch. */
+  private readonly own: PickerOptions;
   private panel!: HTMLElement;
   private type: CalendarType;
   private views: CalendarView[] = [];
-  private startISO: ISODate;
-  private endISO: ISODate;
-  private startTime = '00:00';
-  private endTime = '00:00';
+  private startISO: ISODate = '';
+  private endISO: ISODate = '';
+  private startTime = '';
+  private endTime = '';
+  private langOption: LangOption;
   private lang: Lang;
+  /** The element the picker belongs to: the inline container or the popup anchor. */
+  private host: HTMLElement | null = null;
+  private isOpen = false;
   private previewClearTimer: ReturnType<typeof setTimeout> | null = null;
   private detachers: Array<() => void> = [];
-  private originalValue: PickerOptions['value'];
+  private stopLangWatch: (() => void) | null = null;
+  /** Rebuild the time controls from the current value. */
+  private timeRefreshers: Array<() => void> = [];
   /** Which range column the user last interacted with ('start' = leading, 'end' = trailing). */
   private lastFocusedCol: 'start' | 'end' = 'start';
   /** The quick-range presets sidebar (range mode, `presets` option). */
@@ -97,17 +129,14 @@ export class DatePicker {
   /** Popup: whether the panel sits above the anchor (decided once at open, then
    * reused while repositioning so the side never jitters mid-scroll). */
   private placeAbove = false;
+  /** Popup: how far the panel is pushed over the anchor when neither side has room. */
+  private overlap = 0;
 
   constructor(options: PickerOptions = {}) {
     const g = getGlobalConfig();
-    // Resolve the UI language: English uses the EN label preset + en-US locale;
-    // Hebrew keeps the (possibly globally-customized) labels/locale. Per-instance
-    // `labels` always win.
-    const lang = options.lang ?? g.lang;
-    this.lang = lang;
-    const isEn = lang === 'en';
-    const baseLabels: PickerLabels = isEn ? DEFAULT_LABELS_EN : g.labels;
-    const seconds = options.seconds ?? g.seconds;
+    this.own = options;
+    this.langOption = options.lang ?? g.lang;
+    this.lang = resolveLang(this.langOption);
     this.opt = {
       calendar: options.calendar ?? g.calendar,
       mode: options.mode ?? 'single',
@@ -115,6 +144,7 @@ export class DatePicker {
       inline: options.inline ?? false,
       min: options.min ?? null,
       max: options.max ?? null,
+      disabled: options.disabled ?? false,
       highlightShabbat: options.highlightShabbat ?? g.highlightShabbat,
       highlightHolidays: options.highlightHolidays ?? g.highlightHolidays,
       showParasha: options.showParasha ?? g.showParasha,
@@ -122,7 +152,7 @@ export class DatePicker {
       outsideDays: options.outsideDays ?? g.outsideDays,
       diaspora: options.diaspora ?? g.diaspora,
       time: options.time ?? g.time,
-      seconds,
+      seconds: options.seconds ?? g.seconds,
       timeFormat: options.timeFormat ?? g.timeFormat,
       timeStyle: options.timeStyle ?? g.timeStyle,
       rounded: options.rounded ?? g.rounded,
@@ -135,32 +165,25 @@ export class DatePicker {
       presets: options.presets ?? false,
       keepAnchorVisible: options.keepAnchorVisible ?? false,
       autoFocus: options.autoFocus ?? true,
-      labels: { ...baseLabels, ...(options.labels || {}) },
-      locale: isEn ? 'en-US' : g.locale,
+      labels: resolveLabels(this.lang, options.labels),
+      locale: resolveLocale(this.lang, options.locale),
       onSelect: options.onSelect,
       onClose: options.onClose
     };
     this.type = this.opt.calendar;
-    this.originalValue = options.value ?? null;
-    const v = options.value;
-    const pad2 = (n: number) => String(n).padStart(2, '0');
-    const defTime = seconds ? '00:00:00' : '00:00';
-    const split = (iso: string): [ISODate, string] => {
-      if (iso && iso.includes('T')) {
-        const [d, t] = iso.split('T');
-        const parts = (t || '').split(':').map((x) => parseInt(x, 10));
-        const h = pad2(parts[0] || 0), m = pad2(parts[1] || 0), s = pad2(parts[2] || 0);
-        return [d, seconds ? `${h}:${m}:${s}` : `${h}:${m}`];
-      }
-      return [iso || '', defTime];
-    };
-    if (v && typeof v === 'object') {
-      [this.startISO, this.startTime] = split(v.start || '');
-      [this.endISO, this.endTime] = split(v.end || '');
-    } else {
-      [this.startISO, this.startTime] = split((v as ISODate) || '');
-      this.endISO = '';
-    }
+    this.readValue(options.value ?? null);
+  }
+
+  /** Load a value into the endpoints + times. */
+  private readValue(value: NonNullable<PickerOptions['value']> | null): void {
+    const [start, end] = value && typeof value === 'object' ? [value.start, value.end] : [value, ''];
+    const time = (t: string): string => (t || '00:00:00').slice(0, this.opt.seconds ? 8 : 5);
+    const a = splitDateTime(start);
+    const b = splitDateTime(end);
+    this.startISO = a.date;
+    this.startTime = time(a.time);
+    this.endISO = b.date;
+    this.endTime = time(b.time);
   }
 
   // ===== Mounting =====
@@ -168,106 +191,223 @@ export class DatePicker {
   /** Render inline into a container element. Returns this. */
   mount(container: HTMLElement): this {
     this.opt.inline = true;
+    this.host = container;
+    this.applyLang();
     this.buildPanel();
     container.appendChild(this.panel);
-    this.applyContrast();
+    this.refreshContrast();
+    this.watchLang();
     return this;
   }
 
   /**
-   * Set --hdp-on-primary (black/white) from the RESOLVED --hdp-primary, whether
+   * Set --hdp-on-primary (dark/white) from the RESOLVED --hdp-primary, whether
    * it came from the primaryColor option or a stylesheet/theme (e.g. Filament).
-   * Runs once the panel is in the DOM so the CSS variable is resolvable.
+   * Runs once the panel is in the DOM so the CSS variable is resolvable. Call it
+   * after the page's own theme changed the accent color of an inline picker.
    */
-  private applyContrast(): void {
+  refreshContrast(): void {
     if (typeof getComputedStyle === 'undefined' || !this.panel) return;
     const primary = getComputedStyle(this.panel).getPropertyValue('--hdp-primary').trim();
     if (primary) this.panel.style.setProperty('--hdp-on-primary', onPrimaryColor(primary));
   }
 
+  /** Whether the popup is currently open. */
+  get opened(): boolean {
+    return this.isOpen;
+  }
+
   /** Open as a popup anchored to `anchor`. Returns this. */
   open(anchor: HTMLElement): this {
+    if (this.opt.disabled || anchor === returningFocusTo) return this;
     this.close();
+    openOn.get(anchor)?.close();
     this.opt.inline = false;
+    this.host = anchor;
+    this.applyLang();
     this.buildPanel();
-    document.body.appendChild(this.panel);
-    this.applyContrast();
-    this.position(anchor, true); // decide the side (above/below) once
+    const opener = document.activeElement as HTMLElement | null;
+    this.attachPopup(anchor);
+    this.isOpen = true;
+    openOn.set(anchor, this);
+    this.refreshContrast();
+    this.place('side'); // decide the side (above/below) once
+    this.watchLang();
 
-    const reposition = () => this.position(anchor);
-    window.addEventListener('scroll', reposition, true);
-    window.addEventListener('resize', reposition);
-    this.detachers.push(() => {
-      window.removeEventListener('scroll', reposition, true);
-      window.removeEventListener('resize', reposition);
-    });
+    const listen = (target: EventTarget, type: string, fn: (e: never) => void, capture = false): void => {
+      target.addEventListener(type, fn as EventListener, capture);
+      this.detachers.push(() => target.removeEventListener(type, fn as EventListener, capture));
+    };
+    listen(window, 'scroll', () => this.place('follow'), true);
+    listen(window, 'resize', () => this.place('side'));
+    if (typeof ResizeObserver !== 'undefined') {
+      // The panel's own height changes too (a 6-row month, another tab).
+      const ro = new ResizeObserver(() => this.place('size'));
+      ro.observe(this.panel);
+      this.detachers.push(() => ro.disconnect());
+    }
 
-    const outside = (e: MouseEvent) => {
-      const t = e.target as Node;
-      if (!this.panel.contains(t) && t !== anchor && !anchor.contains(t)) this.close();
+    // The press that opened the picker (from some other button) must not close it:
+    // neither its own mousedown, nor the focus change that follows it.
+    const openedAt = performance.now();
+    const outside = (e: Event): void => {
+      const path = e.composedPath();
+      if (e.timeStamp < openedAt || path.includes(this.panel) || path.includes(anchor)) return;
+      this.close('outside');
     };
-    const esc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') this.close();
+    listen(document, 'mousedown', outside, true);
+    let watching = false;
+    const watchFocus = (): void => {
+      if (!watching) listen(document, 'focusin', outside, true);
+      watching = true;
     };
-    setTimeout(() => {
-      document.addEventListener('mousedown', outside, true);
-      document.addEventListener('keydown', esc);
-    }, 0);
-    this.detachers.push(() => {
-      document.removeEventListener('mousedown', outside, true);
-      document.removeEventListener('keydown', esc);
-    });
+    const timer = setTimeout(watchFocus, 0);
+    this.detachers.push(() => clearTimeout(timer));
+    // Captured before the page sees it: Esc closes only the picker, not also the
+    // modal it was opened from.
+    listen(document, 'keydown', (e: KeyboardEvent) => {
+      watchFocus(); // on a busy page a quick Tab can come before the timer
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        this.close('escape');
+      } else if (e.key === 'Tab' && this.leavesPanel(e)) {
+        this.close('tab'); // focus is back on the anchor; Tab goes on from there
+      }
+    }, true);
+
+    // Give focus back to where it was once the picker closes.
+    this.focusBack = opener && anchor.contains(opener)
+      ? opener
+      : anchor.matches(TAB_STOPS)
+        ? anchor
+        : anchor.querySelector<HTMLElement>('input') ?? anchor.querySelector<HTMLElement>(TAB_STOPS);
 
     // Focus the calendar grid so keyboard nav works — unless the anchor keeps
     // focus (e.g. a typeable input whose caret must stay put).
-    if (this.opt.autoFocus && this.views[0]) this.views[0].focus();
+    if (this.opt.autoFocus) this.focus();
     return this;
   }
 
-  /** Close a popup / tear down. */
-  close(): void {
-    if (this.previewClearTimer !== null) {
-      clearTimeout(this.previewClearTimer);
-      this.previewClearTimer = null;
+  private focusBack: HTMLElement | null = null;
+
+  /** Move keyboard focus into the calendar grid. */
+  focus(): void {
+    this.views[0]?.focus();
+  }
+
+  /** Move focus into the calendar grid and act on `key` there. */
+  pressKey(key: string, shiftKey = false): void {
+    this.views[0]?.pressKey(key, shiftKey);
+  }
+
+  /** Add the panel to the page. Around a modal dialog, <body> is inert (or behind
+   * a focus trap), so the panel goes INSIDE the dialog — as a popover, which
+   * keeps the dialog's own overflow / transforms from clipping it. */
+  private attachPopup(anchor: HTMLElement): void {
+    const popover = typeof this.panel.showPopover === 'function';
+    const modal = anchor.closest<HTMLElement>(popover ? 'dialog[open], [aria-modal="true"]' : 'dialog[open]');
+    const parent = this.own.appendTo ?? modal ?? document.body;
+    parent.appendChild(this.panel);
+    if (parent !== document.body && popover) {
+      this.panel.setAttribute('popover', 'manual');
+      this.panel.showPopover();
     }
-    this.detachers.forEach((d) => d());
-    this.detachers = [];
-    this.views.forEach((v) => v.destroy());
-    this.views = [];
-    removeTip(); // never leave an orphaned day tooltip in the DOM
-    if (this.panel && this.panel.parentElement && !this.opt.inline) {
-      this.panel.remove();
-    }
-    if (this.opt.onClose) this.opt.onClose();
+  }
+
+  /** Whether this Tab press moves past the panel's first / last control. */
+  private leavesPanel(e: KeyboardEvent): boolean {
+    const active = document.activeElement;
+    if (!this.panel.contains(active)) return false;
+    const stops = [...this.panel.querySelectorAll<HTMLElement>(TAB_STOPS)].filter(
+      (el) => el.tabIndex >= 0 && !(el as HTMLButtonElement).disabled && el.getClientRects().length > 0
+    );
+    return active === (e.shiftKey ? stops[0] : stops[stops.length - 1]);
+  }
+
+  /** Close the popup (a no-op when it isn't open). */
+  close(reason: CloseReason = 'api'): void {
+    if (!this.isOpen) return;
+    const hadFocus = this.panel.contains(document.activeElement);
+    this.teardown();
+    this.panel.remove();
+    if (hadFocus && reason !== 'outside' && reason !== 'api') this.returnFocus();
+    if (this.opt.onClose) this.opt.onClose(reason);
+  }
+
+  private returnFocus(): void {
+    const el = this.focusBack;
+    if (!el || !el.isConnected) return;
+    // On a touch screen, focusing a typeable field pops the on-screen keyboard.
+    const touch = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+    if (touch && el.tagName === 'INPUT' && el.inputMode !== 'none') return;
+    returningFocusTo = this.host;
+    el.focus({ preventScroll: true });
+    returningFocusTo = null;
   }
 
   /** Remove everything (inline or popup). */
   destroy(): void {
+    this.teardown();
+    if (this.panel) this.panel.remove();
+  }
+
+  private teardown(): void {
+    this.isOpen = false;
+    if (this.host && openOn.get(this.host) === this) openOn.delete(this.host);
     if (this.previewClearTimer !== null) {
       clearTimeout(this.previewClearTimer);
       this.previewClearTimer = null;
     }
     this.detachers.forEach((d) => d());
     this.detachers = [];
+    this.stopLangWatch?.();
+    this.stopLangWatch = null;
     this.views.forEach((v) => v.destroy());
     this.views = [];
-    removeTip();
-    if (this.panel) this.panel.remove();
+    this.timeRefreshers = [];
+    removeTip(); // never leave an orphaned day tooltip in the DOM
   }
 
-  /** Switch the UI language at runtime ('he' ⇄ 'en'); flips RTL/LTR and labels. */
-  setLang(lang: Lang): void {
-    if (lang === this.lang) return;
+  // ===== Language & theme =====
+
+  /** Re-resolve language-dependent options. Returns whether the language changed. */
+  private applyLang(): boolean {
+    const lang = resolveLang(this.langOption, this.host);
+    if (lang === this.lang) return false;
     this.lang = lang;
-    const isEn = lang === 'en';
-    const g = getGlobalConfig();
-    this.opt.labels = isEn ? { ...DEFAULT_LABELS_EN } : { ...g.labels };
-    this.opt.locale = isEn ? 'en-US' : g.locale;
-    if (this.panel) {
-      this.panel.dir = isEn ? 'ltr' : 'rtl';
-      this.panel.classList.toggle('hdp-ltr', isEn);
-      this.renderPanel();
+    this.opt.labels = resolveLabels(lang, this.own.labels);
+    this.opt.locale = resolveLocale(lang, this.own.locale);
+    return true;
+  }
+
+  private watchLang(): void {
+    if (this.langOption !== 'auto' || this.stopLangWatch || !this.host) return;
+    this.stopLangWatch = watchPageLang(() => this.syncLang());
+  }
+
+  private syncLang(): void {
+    if (!this.applyLang() || !this.panel) return;
+    this.applyDir();
+    this.renderPanel();
+  }
+
+  private applyDir(): void {
+    const ltr = this.lang === 'en';
+    this.panel.dir = ltr ? 'ltr' : 'rtl';
+    this.panel.classList.toggle('hdp-ltr', ltr);
+  }
+
+  /** Switch the UI language at runtime ('he' | 'en' | 'auto'); flips RTL/LTR and
+   * labels. Labels given to this picker are kept. */
+  setLang(lang: LangOption): void {
+    this.langOption = lang;
+    if (lang !== 'auto') {
+      this.stopLangWatch?.();
+      this.stopLangWatch = null;
     }
+    this.syncLang();
+    this.watchLang();
   }
 
   /** Switch the color theme at runtime ('light' | 'dark' | 'auto'). */
@@ -277,7 +417,20 @@ export class DatePicker {
     if (this.panel) {
       this.panel.classList.toggle('hdp-dark', theme === 'dark');
       this.panel.classList.toggle('hdp-theme-auto', theme === 'auto');
+      this.refreshContrast();
     }
+  }
+
+  /** Enable / disable the picker at runtime. Disabling closes an open popup. */
+  setDisabled(disabled: boolean): void {
+    this.opt.disabled = disabled;
+    if (disabled) this.close();
+    if (this.panel) this.applyDisabled();
+  }
+
+  private applyDisabled(): void {
+    this.panel.classList.toggle('hdp-disabled', this.opt.disabled);
+    this.panel.toggleAttribute('inert', this.opt.disabled);
   }
 
   getValue(): PickerResult {
@@ -288,30 +441,29 @@ export class DatePicker {
    * Programmatically set the picker's value while it stays open, WITHOUT
    * reopening or stealing focus (so it can mirror an external input the user is
    * typing into). Accepts an ISO date/datetime, a {start,end} range, or null to
-   * clear. Does not emit `onSelect`.
+   * clear. Does not emit `onSelect`. Setting the value it already has changes
+   * nothing — in particular the visible month stays put.
    */
   setValue(value: ISODate | { start: ISODate; end: ISODate } | null): void {
-    const datePart = (iso: string): ISODate => (iso && iso.includes('T') ? iso.split('T')[0] : iso || '');
-    if (value && typeof value === 'object') {
-      this.startISO = datePart(value.start || '');
-      this.endISO = datePart(value.end || '');
-    } else {
-      this.startISO = datePart((value as ISODate) || '');
-      this.endISO = '';
-    }
+    const snapshot = (): string => [this.startISO, this.startTime, this.endISO, this.endTime].join();
+    const before = snapshot();
+    this.readValue(value);
+    if (snapshot() !== before) this.showValue();
+  }
+
+  /** Show the current value in the calendars and time controls. */
+  private showValue(): void {
+    this.views[0]?.setValue(this.startISO || null);
     if (this.opt.mode === 'range') {
-      this.views[0]?.setValue(this.startISO || null);
-      this.views[this.views.length - 1]?.setValue(this.endISO || null);
+      this.views[1]?.setValue(this.endISO || null);
       this.refreshRange();
-    } else {
-      this.views[0]?.setValue(this.startISO || null);
     }
+    this.timeRefreshers.forEach((refresh) => refresh());
   }
 
   // ===== Build =====
   private buildPanel(): void {
     this.panel = document.createElement('div');
-    const ltr = this.lang === 'en';
     this.panel.className =
       'hdp' +
       (this.opt.inline ? ' hdp-inline' : ' hdp-popup') +
@@ -320,18 +472,23 @@ export class DatePicker {
       (this.opt.rounded ? ' hdp-rounded' : '') +
       (this.opt.headerBorder ? '' : ' hdp-head-plain') +
       (this.opt.theme === 'dark' ? ' hdp-dark' : '') +
-      (this.opt.theme === 'auto' ? ' hdp-theme-auto' : '') +
-      (ltr ? ' hdp-ltr' : '');
-    this.panel.dir = ltr ? 'ltr' : 'rtl';
+      (this.opt.theme === 'auto' ? ' hdp-theme-auto' : '');
+    this.applyDir();
+    this.applyDisabled();
+    // `inert` stops real input; this also stops scripted clicks and older browsers.
+    ['click', 'mousedown', 'keydown', 'input', 'change'].forEach((type) =>
+      this.panel.addEventListener(type, (e) => {
+        if (!this.opt.disabled) return;
+        e.stopImmediatePropagation();
+        if ((e as KeyboardEvent).key !== 'Tab') e.preventDefault();
+      }, true)
+    );
     if (this.opt.primaryColor) {
       this.panel.style.setProperty('--hdp-primary', this.opt.primaryColor);
       this.panel.style.setProperty(
         '--hdp-primary-soft',
         `color-mix(in srgb, ${this.opt.primaryColor} 14%, transparent)`
       );
-      // Pick black/white for text drawn ON the accent, by its YIQ luminance, so a
-      // light custom primaryColor keeps the selected-day text readable.
-      this.panel.style.setProperty('--hdp-on-primary', onPrimaryColor(this.opt.primaryColor));
     }
     this.renderPanel();
   }
@@ -340,6 +497,7 @@ export class DatePicker {
     this.panel.innerHTML = '';
     this.views.forEach((v) => v.destroy());
     this.views = [];
+    this.timeRefreshers = [];
 
     // Tabs (skip when monthOnly still shows tabs; tabs switch calendar system)
     const tabs = document.createElement('div');
@@ -377,37 +535,49 @@ export class DatePicker {
       // day click no longer wipes it out.
       const grid = document.createElement('div');
       col.appendChild(grid);
-      this.views.push(this.makeView(grid, this.startISO, (iso) => {
+      this.views.push(this.makeView(grid, (iso) => {
         this.startISO = iso;
         if (!this.opt.time && this.opt.closeOnSelect) this.commitClose();
         else this.emit();
       }, {
+        value: this.startISO || null,
+        // Arrow keys move the selection; it is committed by Enter or OK.
+        onChange: (iso) => { this.startISO = iso; },
         // Double-clicking a day always picks it and closes — even when
         // closeOnSelect is false or a time picker is shown.
         onDblPick: (iso) => this.onSingleDbl(iso)
       }));
       if (this.opt.time) {
-        col.appendChild(
-          this.buildTimeControl(() => this.startTime, (t) => { this.startTime = t; this.emit(); })
-        );
+        this.addTimeControl(col, () => this.startTime, (t) => { this.startTime = t; this.emit(); });
       }
       body.appendChild(col);
     }
 
     this.panel.appendChild(this.buildActions());
+    this.updateRangeHint();
   }
 
   // ===== Quick-range presets (range mode) =====
 
   /** Resolve the preset list (custom array or the built-ins) to static ranges,
    * evaluated against the ACTIVE calendar tab. */
-  private resolvedPresets(): Array<{ label: string; start: ISODate; end: ISODate }> {
+  private resolvedPresets(): Array<{ label: string; start: ISODate; end: ISODate; disabled: boolean }> {
     const list: RangePreset[] = Array.isArray(this.opt.presets)
       ? this.opt.presets
       : builtinPresets(this.opt.labels);
+    const { min, max } = this.opt;
+    const lo = splitDateTime(min).date;
+    const hi = splitDateTime(max).date;
     return list.map((p) => {
       const r = typeof p.range === 'function' ? p.range(this.type) : p.range;
-      return { label: p.label, start: r.start, end: r.end };
+      const disabled = isOutOfRange(r.start, r.end, min, max);
+      // A range that sticks out of [min, max] is cut to its selectable part.
+      return {
+        label: p.label,
+        start: !disabled && lo && compareISO(r.start, lo) < 0 ? lo : r.start,
+        end: !disabled && hi && compareISO(r.end, hi) > 0 ? hi : r.end,
+        disabled
+      };
     });
   }
 
@@ -420,7 +590,8 @@ export class DatePicker {
       b.textContent = p.label;
       b.dataset.start = p.start;
       b.dataset.end = p.end;
-      if (this.opt.showTooltips) b.title = `${p.start} ← ${p.end}`;
+      b.disabled = p.disabled;
+      if (this.opt.showTooltips) b.title = this.rangeText(p.start, p.end);
       b.onclick = (e) => {
         e.stopPropagation();
         this.applyPreset(p.start, p.end);
@@ -447,11 +618,9 @@ export class DatePicker {
     this.startISO = start;
     this.endISO = end;
     // Navigate both calendars to the chosen endpoints so the range is visible.
-    this.views[0]?.setValue(start);
-    this.views[this.views.length - 1]?.setValue(end);
-    this.refreshRange();
+    this.showValue();
     this.emit();
-    if (!this.opt.time && this.opt.closeOnSelect && !this.opt.inline) this.close();
+    if (!this.opt.time && this.opt.closeOnSelect) this.close('select');
   }
 
   /** Highlight the preset matching the committed range (or "custom" when none). */
@@ -485,13 +654,11 @@ export class DatePicker {
     col.appendChild(label);
     const grid = document.createElement('div');
     col.appendChild(grid);
-    const initial =
-      which === 'start'
-        ? this.startISO || null
-        : this.endISO || this.nextMonthISO(this.startISO);
     const [lo, hi] = this.rangeForDisplay();
     this.views.push(
-      this.makeView(grid, initial || '', (iso) => this.onRangeClick(iso, which), {
+      this.makeView(grid, (iso) => this.onRangeClick(iso, which), {
+        value: (which === 'start' ? this.startISO : this.endISO) || null,
+        openOn: which === 'start' ? null : this.nextMonthISO(this.startISO),
         rangeStart: lo,
         rangeEnd: hi,
         onDblPick: (iso) => this.onRangeDbl(iso),
@@ -508,7 +675,7 @@ export class DatePicker {
       const setT = which === 'start'
         ? (t: string) => { this.startTime = t; this.emit(); }
         : (t: string) => { this.endTime = t; this.emit(); };
-      col.appendChild(this.buildTimeControl(getT, setT));
+      this.addTimeControl(col, getT, setT);
     }
     return col;
   }
@@ -536,10 +703,9 @@ export class DatePicker {
       const t = this.startISO; this.startISO = this.endISO; this.endISO = t;
     }
     this.refreshRange();
-    this.emit();
-    if (this.startISO && this.endISO && !this.opt.time && this.opt.closeOnSelect) {
-      this.commitClose();
-    }
+    const done = !!this.startISO && !!this.endISO;
+    if (done && !this.opt.time && this.opt.closeOnSelect) this.commitClose();
+    else this.emit();
   }
 
   private onRangeDbl(iso: ISODate): void {
@@ -547,16 +713,14 @@ export class DatePicker {
     this.endISO = iso;
     this.refreshRange();
     // Double-click always commits + closes, regardless of closeOnSelect / time.
-    this.emit();
-    if (!this.opt.inline) this.close();
+    this.commitClose();
   }
 
   // Single mode: double-clicking a day picks it and closes the popup, even when
   // closeOnSelect is false or a time picker is shown.
   private onSingleDbl(iso: ISODate): void {
     this.startISO = iso;
-    this.emit();
-    if (!this.opt.inline) this.close();
+    this.commitClose();
   }
 
   // For highlighting: when only one endpoint is chosen, that endpoint is the
@@ -603,9 +767,11 @@ export class DatePicker {
 
   private makeView(
     host: HTMLElement,
-    value: ISODate,
     onPick: (iso: ISODate) => void,
-    rangeOpts?: {
+    viewOpts: {
+      value: ISODate | null;
+      openOn?: ISODate | null;
+      onChange?: (iso: ISODate) => void;
       rangeStart?: ISODate | null;
       rangeEnd?: ISODate | null;
       onDblPick?: (iso: ISODate) => void;
@@ -627,9 +793,8 @@ export class DatePicker {
       diaspora: this.opt.diaspora,
       min: this.opt.min,
       max: this.opt.max,
-      value: value || null,
       onPick,
-      ...rangeOpts
+      ...viewOpts
     });
   }
 
@@ -641,6 +806,17 @@ export class DatePicker {
       case 'mobile': return 'clock';
       default: return 'dropdown';
     }
+  }
+
+  /** Append a time control that can be rebuilt when the value changes from outside. */
+  private addTimeControl(col: HTMLElement, get: () => string, set: (t: string) => void): void {
+    let node = this.buildTimeControl(get, set);
+    col.appendChild(node);
+    this.timeRefreshers.push(() => {
+      const fresh = this.buildTimeControl(get, set);
+      node.replaceWith(fresh);
+      node = fresh;
+    });
   }
 
   // Time picker control (per column). Styles: native | dropdown | stepper | clock.
@@ -736,16 +912,13 @@ export class DatePicker {
     const L = this.opt.labels;
 
     const clear = btn('hdp-btn hdp-btn-ghost', L.clear, () => {
-      this.startISO = '';
-      this.endISO = '';
-      // wipe the range highlight from both calendars (stays open in inline mode)
-      this.refreshRange();
-      if (this.opt.onSelect) this.opt.onSelect(this.result());
-      if (!this.opt.inline) this.close();
+      this.readValue(null);
+      this.showValue(); // an inline picker stays on screen, so unmark its days
+      this.commitClose();
     });
 
     const today = btn('hdp-btn hdp-btn-ghost', L.today, () => {
-      const iso = toISO(new Date());
+      const iso = snapToPrecision(toISO(new Date()), this.opt.precision, this.type);
       if (this.opt.mode === 'range') {
         // Behave like clicking "today" as the next natural pick in the range
         // sequence: with nothing chosen yet it lands in the start (leading)
@@ -766,6 +939,8 @@ export class DatePicker {
       }
     });
 
+    today.disabled = !this.views[0].canPick(toISO(new Date()));
+
     const ok = btn('hdp-btn hdp-btn-primary', L.confirm, () => this.commitClose());
     if (this.opt.showTooltips) ok.title = `${L.confirm} (Enter)`;
 
@@ -784,14 +959,14 @@ export class DatePicker {
   }
 
   private updateRangeHint(): void {
-    const hint = this.panel.querySelector('.hdp-range-hint');
+    const hint = this.panel?.querySelector('.hdp-range-hint');
     if (!hint) return;
-    if (this.startISO && this.endISO) {
-      const [a, b] = this.sortedRange();
-      hint.textContent = `${a} ← ${b}`;
-    } else {
-      hint.textContent = '';
-    }
+    hint.textContent = this.startISO && this.endISO ? this.rangeText(...this.sortedRange()) : '';
+  }
+
+  /** "start → end", with the arrow pointing along the reading direction. */
+  private rangeText(a: ISODate, b: ISODate): string {
+    return `${a} ${this.lang === 'en' ? '→' : '←'} ${b}`;
   }
 
   private sortedRange(): [ISODate, ISODate] {
@@ -822,11 +997,11 @@ export class DatePicker {
 
   private commitClose(): void {
     this.emit();
-    if (!this.opt.inline) this.close();
+    this.close('select');
   }
 
   private nextMonthISO(base: ISODate): ISODate {
-    const d = base ? new Date(base) : new Date();
+    const d = parseISO(base) ?? new Date();
     const day = d.getDate();
     const nd = new Date(d.getFullYear(), d.getMonth() + 1, 1);
     const lastD = new Date(nd.getFullYear(), nd.getMonth() + 1, 0).getDate();
@@ -839,45 +1014,62 @@ export class DatePicker {
   // the anchor's LIVE rect. Because `top` is derived from the anchor each time
   // (and NOT clamped to the viewport), the panel scrolls WITH the anchor and
   // leaves the screen gradually as the anchor does — instead of staying pinned
-  // to the viewport edge in the user's face. The above/below side is decided
-  // once at open (so it never jitters mid-scroll); the panel always sits fully
-  // above or below the anchor, so it never covers it.
-  private position(anchor: HTMLElement, decideSide = false): void {
-    const gap = 6;
+  // to the viewport edge in the user's face.
+  //
+  // `what`: 'side'   — opening / viewport resize: pick above or below, then size;
+  //         'size'   — the panel's content changed: keep the side;
+  //         'follow' — the page scrolled: just track the anchor.
+  private place(what: 'side' | 'size' | 'follow'): void {
+    const anchor = this.host;
+    if (!anchor || !this.isOpen) return;
+    const style = this.panel.style;
     const r = anchor.getBoundingClientRect();
-    const pw = this.panel.offsetWidth;
-    const ph = this.panel.offsetHeight;
-    const vw = window.innerWidth;
     const vh = window.innerHeight;
+    const vw = document.documentElement.clientWidth || window.innerWidth;
 
-    if (decideSide) {
-      const roomBelow = vh - r.bottom;
-      const roomAbove = r.top;
-      if (this.opt.keepAnchorVisible) {
-        // Typeable field: strongly prefer BELOW (input stays on top, caret
-        // visible, calendar overflows downward — scroll to see the rest). Flip
-        // above only when below is essentially unusable and above has more room.
-        this.placeAbove = roomBelow < 120 && roomAbove > roomBelow;
-      } else {
-        // Default: show as much of the panel as possible — flip above near the
-        // bottom of the page when that side has more room.
-        this.placeAbove = roomBelow < ph + gap && roomAbove > roomBelow;
+    if (what !== 'follow') {
+      style.maxHeight = '';
+      const full = this.panel.offsetHeight;
+      const below = vh - r.bottom - GAP - EDGE;
+      const above = r.top - GAP - EDGE;
+      if (what === 'side') {
+        // Typeable field: strongly prefer BELOW, so the input stays on top with
+        // the caret visible. Otherwise show as much of the panel as possible.
+        const wanted = this.opt.keepAnchorVisible ? Math.min(full, 200) : full;
+        this.placeAbove = below < wanted && above > below;
+      }
+      const room = this.placeAbove ? above : below;
+      this.overlap = 0;
+      // A panel that sticks out of the viewport is fine while scrolling the page
+      // reveals the rest of it. When it can't, cap the height (the body scrolls
+      // inside, the action bar stays in reach) and, on a viewport with no room on
+      // either side, slide over the anchor.
+      if (full > room && (full > vh - 2 * EDGE || full - room > this.pageScrollRoom())) {
+        const height = Math.min(full, Math.max(room, Math.min(MIN_POPUP_H, vh - 2 * EDGE)));
+        style.maxHeight = height + 'px';
+        this.overlap = height - room;
       }
     }
 
-    const top = this.placeAbove ? r.top - ph - gap : r.bottom + gap;
-    let left = r.left;
-    if (left + pw > vw - 8) left = Math.max(8, vw - pw - 8);
-    if (left < 8) left = 8;
-
-    this.panel.style.position = 'fixed';
-    this.panel.style.top = top + 'px';
-    this.panel.style.left = left + 'px';
+    const height = this.panel.offsetHeight;
+    const top = this.placeAbove
+      ? r.top - GAP - height + this.overlap
+      : r.bottom + GAP - this.overlap;
+    // Line up with the edge where the field's text starts.
+    const width = this.panel.offsetWidth;
+    const rtl = getComputedStyle(anchor).direction === 'rtl';
+    const left = Math.max(EDGE, Math.min(rtl ? r.right - width : r.left, vw - width - EDGE));
+    style.position = 'fixed';
+    style.top = top + 'px';
+    style.left = left + 'px';
   }
 
-  /** Suppress unused-warning for stored original value (kept for re-init). */
-  protected _origin(): PickerOptions['value'] {
-    return this.originalValue;
+  /** How far the page can still scroll toward the side the panel is on. */
+  private pageScrollRoom(): number {
+    const doc = document.documentElement;
+    const locked = [doc, document.body].some((el) => getComputedStyle(el).overflowY === 'hidden');
+    if (locked || this.panel.parentElement !== document.body) return 0;
+    return this.placeAbove ? window.scrollY : doc.scrollHeight - window.innerHeight - window.scrollY;
   }
 }
 
@@ -897,30 +1089,19 @@ function shiftDays(d: Date, n: number): Date {
   return new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
 }
 
-/** The same Hebrew month in another year (leap-year Adar I/II fall back to
- * that year's Adar and vice-versa). */
-function hebMonthInYear(year: number, month: string): { num: string; days: number } {
-  const ms = getMonthsForYear(year);
-  return (
-    ms.find((m) => m.num === month) ||
-    (month.startsWith('Adar') ? ms.find((m) => m.num.startsWith('Adar')) : undefined) ||
-    ms[0]
-  );
-}
-
 /** Today's Hebrew date, one Hebrew year back (day clamped to the month). */
 function hebSameDayLastYear(): Date {
   const t = startOfToday();
   const p = gregToHebParts(t);
   if (p.year - 1 < 1) return t;
-  const m = hebMonthInYear(p.year - 1, p.month);
+  const m = sameHebMonthInYear(p.year - 1, p.month);
   return hebToGreg(p.year - 1, m.num, p.day) || t;
 }
 
 /** Full span of the current Hebrew month (day 1 → last day). */
 function hebThisMonthSpan(): { start: ISODate; end: ISODate } {
   const p = gregToHebParts(startOfToday());
-  const m = hebMonthInYear(p.year, p.month);
+  const m = sameHebMonthInYear(p.year, p.month);
   const first = hebToGreg(p.year, m.num, 1) || startOfToday();
   return { start: toISO(first), end: toISO(shiftDays(first, m.days - 1)) };
 }

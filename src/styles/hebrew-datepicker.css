@@ -33,6 +33,7 @@
   background: var(--hdp-bg);
   color: var(--hdp-text);
   font-family: var(--hdp-font);
+  max-width: 100%;
   border: 1px solid var(--hdp-border);
   border-radius: var(--hdp-radius);
   overflow: hidden; /* nothing escapes the rounded frame (box-shadow is unaffected) */
@@ -41,11 +42,26 @@
 
 .hdp-popup {
   position: fixed;
+  /* the picker sets top / left; the resets are for the browser's own [popover] box */
+  inset: auto;
+  margin: 0;
+  padding: 0;
+  max-width: calc(100vw - 16px);
   z-index: 9999;
+  /* When the height is capped, only the body scrolls — the tabs and the action
+     bar stay in reach. */
+  display: flex;
+  flex-direction: column;
   box-shadow: var(--hdp-shadow);
   animation: hdp-fade 0.15s ease;
 }
+.hdp-popup > * { flex: 0 0 auto; }
+.hdp-popup > .hdp-body {
+  flex: 0 1 auto; min-height: 0;
+  overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: thin;
+}
 .hdp-inline { display: inline-block; }
+.hdp-disabled { opacity: 0.6; pointer-events: none; }
 @keyframes hdp-fade {
   from { opacity: 0; transform: translateY(-4px); }
   to { opacity: 1; transform: none; }
@@ -63,8 +79,9 @@
 
 /* Body / columns */
 .hdp-body { padding: 12px; }
-.hdp-body.hdp-range { display: flex; gap: 12px; }
-.hdp-col { width: 250px; }
+/* The two calendars sit side by side and stack when the space is too narrow. */
+.hdp-body.hdp-range { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; }
+.hdp-col { width: 250px; max-width: 100%; }
 .hdp-col-label {
   font-size: 12px; font-weight: 700; color: var(--hdp-primary);
   text-align: center; padding-bottom: 6px;
@@ -84,19 +101,28 @@
   white-space: nowrap; transition: background 0.12s, color 0.12s;
 }
 .hdp-preset:hover { background: var(--hdp-primary-soft); }
+.hdp-preset:disabled { opacity: 0.35; cursor: not-allowed; background: transparent; }
 .hdp-preset.is-active { background: var(--hdp-primary); color: var(--hdp-on-primary); font-weight: 600; }
 /* the trailing "custom" item is informational — muted, softly marked when active */
 .hdp-preset-custom { color: var(--hdp-muted); margin-top: auto; }
 .hdp-preset-custom.is-active { background: var(--hdp-primary-soft); color: var(--hdp-primary); }
-/* stack the sidebar above the calendars on narrow screens */
-@media (max-width: 640px) {
-  .hdp-body.hdp-range { flex-wrap: wrap; }
+/* Lay the sidebar out as a row above the calendars once it no longer fits beside
+   them (sidebar + two columns; the lg columns are wider). */
+@media (max-width: 740px) {
   .hdp-presets {
     flex-direction: row; flex-wrap: wrap; width: 100%; min-width: 0;
     border-inline-end: none; border-bottom: 1px solid var(--hdp-border);
     padding-inline-end: 0; padding-bottom: 8px;
   }
   .hdp-preset-custom { margin-top: 0; margin-inline-start: auto; }
+}
+@media (max-width: 820px) {
+  .hdp-size-lg .hdp-presets {
+    flex-direction: row; flex-wrap: wrap; width: 100%; min-width: 0;
+    border-inline-end: none; border-bottom: 1px solid var(--hdp-border);
+    padding-inline-end: 0; padding-bottom: 8px;
+  }
+  .hdp-size-lg .hdp-preset-custom { margin-top: 0; margin-inline-start: auto; }
 }
 
 /* Calendar — a fixed-height flex column so the day / months / years views all
@@ -122,25 +148,30 @@
   display: flex; gap: 4px; flex: 1 1 auto; min-width: 0;
   justify-content: center; align-items: center;
 }
-.hdp-title-text { font-weight: 600; white-space: nowrap; }
+/* A fixed size, not the site's: the row has a fixed width, and a larger inherited
+   font would push the text out of the buttons. */
+.hdp-title-text, .hdp-pill { font: inherit; font-size: 14px; font-weight: 600; white-space: nowrap; }
 .hdp-pill {
   background: var(--hdp-bg); color: var(--hdp-text); border: 1px solid var(--hdp-border);
-  border-radius: var(--hdp-radius-sm); padding: 5px 9px; cursor: pointer; font: inherit; font-weight: 600;
-  white-space: nowrap; /* keep long month names (e.g. אדר א׳) on one line */
-  flex: 0 1 auto; min-width: 0;
+  border-radius: var(--hdp-radius-sm); padding: 5px 7px; cursor: pointer;
+  /* a custom locale's name that is still too long for the row is cut with "…" */
+  flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis;
 }
+/* English month names ("September") are longer */
+.hdp-ltr .hdp-head { gap: 2px; }
+.hdp-ltr .hdp-pill { padding: 5px 6px; font-size: 13px; }
 .hdp-pill:hover { background: var(--hdp-primary-soft); border-color: var(--hdp-primary); }
 
 .hdp-sub { font-size: 11px; color: var(--hdp-muted); text-align: center; padding: 2px 0 6px; flex: 0 0 auto; min-height: 22px; }
 
 /* Weekday header + day grid */
 .hdp-weekdays {
-  display: grid; grid-template-columns: repeat(7, 1fr); gap: 3px; direction: inherit; flex: 0 0 auto;
+  display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; direction: inherit; flex: 0 0 auto;
 }
 .hdp-wd { text-align: center; font-size: 12px; font-weight: 600; color: var(--hdp-muted); padding: 4px 0; }
 .hdp-grid {
   display: grid;
-  grid-template-columns: repeat(7, 1fr);
+  grid-template-columns: repeat(7, minmax(0, 1fr));
   grid-auto-rows: var(--hdp-row-h); /* fixed row height: 5 rows normally, 6 when the month overflows */
   gap: 3px;
   direction: inherit; /* follows the panel: RTL for Hebrew, LTR for English */
@@ -176,6 +207,8 @@
 .hdp-cell.is-selected { background: var(--hdp-primary); color: var(--hdp-on-primary); border-color: var(--hdp-primary); }
 .hdp-cell.is-selected .hdp-num, .hdp-cell.is-selected .hdp-gem-sm { color: color-mix(in srgb, var(--hdp-on-primary) 75%, transparent); }
 .hdp-cell.is-disabled { opacity: 0.35; cursor: not-allowed; }
+/* where the keyboard stands, when that isn't the selected day */
+.hdp-cal:focus-visible .is-cursor:not(.is-selected) { border-color: var(--hdp-primary); }
 /* days that belong to the previous / next month (outsideDays) — greyed, still selectable */
 .hdp-cell.is-outside { background: transparent; }
 .hdp-cell.is-outside .hdp-gem,
@@ -204,9 +237,14 @@
 }
 .hdp-cell.is-range-single { border-radius: var(--hdp-radius-sm); }
 
-.hdp-cell.hdp-shabbat:not(.is-selected) { background: var(--hdp-shabbat-bg); }
-.hdp-cell.hdp-holiday:not(.is-selected) .hdp-gem,
-.hdp-cell.hdp-holiday:not(.is-selected) .hdp-num { color: var(--hdp-holiday); }
+/* Shabbat / holiday tints never repaint a selected day or a range endpoint, whose
+   text color is made for the solid accent; inside a range both tints show. */
+.hdp-cell.hdp-shabbat:not(.is-selected):not(.is-range-start):not(.is-range-end) { background: var(--hdp-shabbat-bg); }
+.hdp-cell.hdp-shabbat.is-in-range:not(.is-selected) {
+  background: linear-gradient(var(--hdp-primary-soft), var(--hdp-primary-soft)), var(--hdp-shabbat-bg);
+}
+.hdp-cell.hdp-holiday:not(.is-selected):not(.is-range-start):not(.is-range-end) .hdp-gem,
+.hdp-cell.hdp-holiday:not(.is-selected):not(.is-range-start):not(.is-range-end) .hdp-num { color: var(--hdp-holiday); }
 
 .hdp-gem { font-size: 13px; font-weight: 600; line-height: 1.1; }
 .hdp-num { font-size: 10px; color: var(--hdp-muted); line-height: 1; }
@@ -214,7 +252,7 @@
 /* In the Gregorian view the civil number (.hdp-num) is the PRIMARY figure, so
    make it large & in the main text color (the small Hebrew gematria sits below). */
 .hdp-cal-greg .hdp-num { font-size: 13px; font-weight: 600; color: var(--hdp-text); }
-.hdp-cal-greg.is-selected .hdp-num, .hdp-cal-greg .hdp-cell.is-selected .hdp-num { color: var(--hdp-on-primary); }
+.hdp-cal-greg .hdp-cell:is(.is-selected, .is-range-start, .is-range-end) .hdp-num { color: var(--hdp-on-primary); }
 
 /* event dot marker */
 .hdp-dot {
@@ -240,19 +278,19 @@
   min-height: calc(var(--hdp-row-h) * 5 + var(--hdp-head-extra));
 }
 .hdp-mycell { min-width: 0; } /* let cells shrink so the grid never overflows the frame */
-.hdp-mygrid-m { grid-template-columns: repeat(3, 1fr); } /* months: 3 across */
-.hdp-mygrid-y { grid-template-columns: repeat(4, 1fr); } /* years: 4 across (20-year block) */
+.hdp-mygrid-m { grid-template-columns: repeat(3, minmax(0, 1fr)); } /* months: 3 across */
+.hdp-mygrid-y { grid-template-columns: repeat(4, minmax(0, 1fr)); } /* years: 4 across (20-year block) */
 .hdp-mycell {
   background: var(--hdp-cell-bg); border: 1px solid transparent; border-radius: var(--hdp-radius-sm);
   display: flex; align-items: center; justify-content: center; cursor: pointer;
   font: inherit; font-size: 15px; color: inherit;
 }
 .hdp-mycell:hover { background: var(--hdp-primary-soft); border-color: var(--hdp-primary); }
+.hdp-mycell.is-in-range { background: var(--hdp-primary-soft); }
 .hdp-mycell.is-selected { background: var(--hdp-primary); color: var(--hdp-on-primary); border-color: var(--hdp-primary); }
-/* years before the Hebrew epoch (year 1) — dimmed, not selectable */
+/* outside [min, max], or before the Hebrew epoch (year 1) */
 .hdp-mycell.is-disabled { opacity: 0.35; cursor: not-allowed; }
 .hdp-mycell.is-disabled:hover { background: var(--hdp-cell-bg); border-color: transparent; }
-.hdp-yearnav { display: flex; align-items: center; gap: 8px; padding: 4px; }
 
 /* styled holiday/parasha tooltip (replaces the native title popup) */
 .hdp-tip {
@@ -375,7 +413,7 @@
 
 /* actions */
 .hdp-actions {
-  display: flex; align-items: center; gap: 8px; padding: 10px 12px;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 12px;
   border-top: 1px solid var(--hdp-border); background: #fafbfd;
   border-radius: 0 0 var(--hdp-radius) var(--hdp-radius);
 }
@@ -384,10 +422,16 @@
   background: var(--hdp-bg); cursor: pointer; font: inherit; font-size: 13px; font-weight: 600; color: var(--hdp-text);
 }
 .hdp-btn-ghost { background: transparent; border-color: transparent; color: var(--hdp-muted); }
-.hdp-btn-ghost:hover { background: var(--hdp-primary-soft); color: var(--hdp-text); }
+.hdp-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+.hdp-btn-ghost:hover:not(:disabled) { background: var(--hdp-primary-soft); color: var(--hdp-text); }
 .hdp-btn-primary { background: var(--hdp-primary); border-color: var(--hdp-primary); color: var(--hdp-on-primary); }
 .hdp-btn-primary:hover { filter: brightness(1.05); }
 .hdp-range-hint { font-size: 12px; color: var(--hdp-muted); font-variant-numeric: tabular-nums; }
+/* stacked calendars leave no room beside the buttons — the dates get their own row */
+@media (max-width: 560px) {
+  .hdp-range-hint { order: -1; flex-basis: 100%; text-align: center; }
+  .hdp-range-hint:empty { display: none; }
+}
 
 /* ----- size variants: change only the per-row height (everything follows) ----- */
 .hdp.hdp-size-sm { --hdp-row-h: 34px; --hdp-head-extra: 44px; font-size: 12px; }
@@ -398,16 +442,23 @@
 .hdp.hdp-size-sm .hdp-cal-greg .hdp-num { font-size: 13px; }    /* primary civil number */
 .hdp.hdp-size-sm .hdp-gem-sm { font-size: 10px; }
 /* smaller header controls so nothing overflows the narrow sm frame */
-.hdp.hdp-size-sm .hdp-nav { width: 26px; height: 26px; font-size: 15px; }
-.hdp.hdp-size-sm .hdp-nav-year { width: 22px; font-size: 13px; }
-.hdp.hdp-size-sm .hdp-pill { padding: 4px 8px; }
-.hdp.hdp-size-sm .hdp-head { gap: 4px; }
+.hdp.hdp-size-sm .hdp-nav { width: 24px; height: 26px; font-size: 15px; }
+.hdp.hdp-size-sm .hdp-nav-year { width: 20px; font-size: 13px; }
+.hdp.hdp-size-sm .hdp-title-text { font-size: 12px; }
+.hdp.hdp-size-sm .hdp-pill { padding: 4px 5px; font-size: 12px; }
+.hdp.hdp-size-sm .hdp-head, .hdp.hdp-size-sm .hdp-title { gap: 2px; }
+.hdp.hdp-size-sm.hdp-ltr .hdp-pill { padding: 4px; font-size: 11.5px; }
 .hdp.hdp-size-md { --hdp-row-h: 50px; }
 .hdp.hdp-size-lg { --hdp-row-h: 60px; }
 .hdp.hdp-size-lg .hdp-col { width: 290px; }
 .hdp.hdp-size-lg .hdp-mycell { font-size: 17px; }
+.hdp.hdp-size-lg:not(.hdp-ltr) .hdp-pill, .hdp.hdp-size-lg .hdp-title-text { font-size: 16px; }
+.hdp.hdp-size-lg.hdp-ltr .hdp-pill { font-size: 15px; }
 .hdp.hdp-compact { --hdp-row-h: 42px; --hdp-head-extra: 28px; }
 .hdp.hdp-compact .hdp-mycell { font-size: 14px; }
+/* compact never makes a size taller */
+.hdp.hdp-size-sm.hdp-compact { --hdp-row-h: 30px; }
+.hdp.hdp-size-sm.hdp-compact .hdp-mycell { font-size: 12.5px; }
 
 /* ----- rounded (circular) day cells ----- */
 /* A true circle: the cell is a square sized to the SMALLER of its column width
@@ -498,8 +549,10 @@
 .hdp-field .hdp-cal-icon {
   position: absolute; inset-inline-start: 11px; top: 50%; transform: translateY(-50%);
   width: 18px; height: 18px; color: var(--hdp-muted, #6b7280);
-  pointer-events: none; opacity: 0.8;
+  cursor: pointer; opacity: 0.8;
 }
+.hdp-field.is-disabled { opacity: 0.6; }
+.hdp-field.is-disabled :is(.hdp-cal-icon, .hdp-input, .hdp-icon-btn) { cursor: not-allowed; }
 .hdp-input {
   font: inherit; width: 100%; box-sizing: border-box;
   padding: 9px 12px; padding-inline-start: 38px; padding-inline-end: 34px; cursor: pointer;
@@ -514,6 +567,7 @@
   outline: none; border-color: var(--hdp-primary, #4c5fd8);
   box-shadow: 0 0 0 3px var(--hdp-primary-soft, rgba(76, 95, 216, 0.15));
 }
+.hdp-input[aria-invalid="true"], .hdp-input[aria-invalid="true"]:focus { border-color: #dc2626; }
 /* clear (×) button — sits on the trailing edge, shown only when there's a value */
 .hdp-field .hdp-clear {
   position: absolute; inset-inline-end: 8px; top: 50%; transform: translateY(-50%);

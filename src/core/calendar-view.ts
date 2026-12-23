@@ -4,6 +4,7 @@ import {
   gregToHebParts,
   hebToGreg,
   getMonthsForYear,
+  sameHebMonthInYear,
   hebDayGematria,
   hebYearGematria,
   hebYearGematriaFull,
@@ -11,12 +12,23 @@ import {
   hebMonthYearLabel
 } from './hebrew';
 import { getDayEvents } from './jewish-events';
-import { toISO, parseISO, gregMonthNames, compareISO, MIN_ISO, MIN_DATE, clampToMin } from './dates';
+import {
+  toISO,
+  parseISO,
+  makeISO,
+  splitDateTime,
+  isOutOfRange,
+  gregMonthNames,
+  compareISO,
+  MIN_DATE,
+  clampToMin
+} from './dates';
 import type {
   CalendarType,
   Precision,
   PickerLabels,
   ISODate,
+  HebrewParts,
   JewishEvent
 } from './types';
 
@@ -32,15 +44,17 @@ export interface CalendarViewOptions {
   diaspora: boolean;
   min: ISODate | null;
   max: ISODate | null;
-  /** Initial date (ISO). */
+  /** Selected date (ISO), or null when nothing is selected. */
   value: ISODate | null;
+  /** Date to open on when there is no `value`. Default: today. */
+  openOn?: ISODate | null;
   /** Show the leading/trailing days of the previous/next month (greyed, still
    * selectable). When off, those cells are blank and the grid uses only the
    * rows it needs (5, or 6 for months that overflow). */
   outsideDays?: boolean;
   /** Commit handler — receives ISO date. */
   onPick: (iso: ISODate) => void;
-  /** Live-change handler (selection moved but not committed), receives ISO. */
+  /** The keyboard moved the selection without committing it. Receives ISO. */
   onChange?: (iso: ISODate) => void;
   /** Range endpoints to highlight across the grid (range mode). */
   rangeStart?: ISODate | null;
@@ -74,72 +88,75 @@ const EVENT_TYPE_CLASS: Record<string, string> = {
 export class CalendarView {
   private root: HTMLElement;
   private opt: CalendarViewOptions;
-  private greg: Date;
-  private heb: { year: number; month: string; day: number };
+  /** The day the view stands on. It decides the visible month and is where the
+   * keyboard moves from — it is NOT the selection. Always move it via moveTo(). */
+  private greg!: Date;
+  private heb!: HebrewParts;
+  /** The selected day (or the first day of the selected month / year). */
+  private selected: ISODate | null;
   private gridView: GridView = null;
-  /** Start year of the visible 20-year block (years view). null = derive from selection. */
-  private yearBlockStart: number | null = null;
   /** Last day-cell click, for manual double-click detection. */
   private lastClick: { iso: ISODate; t: number } | null = null;
 
   constructor(root: HTMLElement, opt: CalendarViewOptions) {
     this.root = root;
     this.opt = opt;
-    const init = opt.value ? parseISO(opt.value) : null;
-    this.greg = init || new Date();
-    this.heb = { ...gregToHebParts(this.greg) };
-    if (opt.precision === 'month') this.gridView = 'months';
-    else if (opt.precision === 'year') this.gridView = 'years';
+    const value = parseISO(opt.value);
+    this.selected = value ? toISO(value) : null;
+    this.moveTo(value ?? this.clampToLimits(parseISO(opt.openOn) ?? new Date()));
+    this.gridView = this.baseView();
     this.root.classList.add('hdp-cal');
     this.root.classList.add(opt.type === 'hebrew' ? 'hdp-cal-hebrew' : 'hdp-cal-greg');
     this.root.tabIndex = 0;
     this.root.addEventListener('keydown', this.onKey);
-    this.root.addEventListener('mouseleave', () => {
-      if (this.opt.rangeStart && !this.opt.rangeEnd) {
-        if (this.opt.onHoverEnd) this.opt.onHoverEnd();
-        else this.clearPreview();
-      }
-    });
+    this.root.addEventListener('mouseleave', this.onLeave);
     this.render();
   }
 
   destroy(): void {
     this.root.removeEventListener('keydown', this.onKey);
+    this.root.removeEventListener('mouseleave', this.onLeave);
     this.root.innerHTML = '';
     hideTip();
   }
 
+  /** The date under the cursor, at the view's precision. */
   getISO(): ISODate {
-    if (this.opt.type === 'gregorian') {
-      if (this.opt.precision === 'year') return toISO(new Date(this.greg.getFullYear(), 0, 1));
-      return this.opt.precision === 'month'
-        ? toISO(new Date(this.greg.getFullYear(), this.greg.getMonth(), 1))
-        : toISO(this.greg);
-    }
-    if (this.opt.precision === 'year') {
-      // First day of the Hebrew year (1 Tishrei).
-      const firstMonth = getMonthsForYear(this.heb.year)[0].num;
-      const dy = hebToGreg(this.heb.year, firstMonth, 1);
-      return dy ? toISO(dy) : '';
-    }
-    const d =
-      this.opt.precision === 'month'
-        ? hebToGreg(this.heb.year, this.heb.month, 1)
-        : hebToGreg(this.heb.year, this.heb.month, this.heb.day);
-    return d ? toISO(d) : '';
+    const { precision, type } = this.opt;
+    if (precision === 'day') return toISO(this.greg);
+    return snapToPrecision(toISO(this.greg), precision, type);
   }
 
+  /** Select a date and show it, or clear the selection (keeping the visible month). */
   setValue(iso: ISODate | null): void {
-    const d = iso ? parseISO(iso) : null;
+    const d = parseISO(iso);
+    this.selected = d ? toISO(d) : null;
     if (d) {
-      this.greg = d;
-      this.heb = { ...gregToHebParts(d) };
-      this.render();
+      this.moveTo(d);
+      this.gridView = this.baseView();
     }
+    this.render();
+  }
+
+  /** Whether the day — or, at a coarser precision, its month / year — is selectable. */
+  canPick(iso: ISODate): boolean {
+    return isPickable(iso, this.opt);
+  }
+
+  /** The grid this picker picks from: days, or months / years at that precision. */
+  private baseView(): GridView {
+    return this.opt.precision === 'month' ? 'months' : this.opt.precision === 'year' ? 'years' : null;
   }
 
   focus(): void {
-    this.root.focus();
+    this.root.focus({ preventScroll: true });
+  }
+
+  /** Handle a key as if it was pressed inside the grid (used by the input layer
+   * while focus is still on the field). */
+  pressKey(key: string, shiftKey = false): void {
+    this.focus();
+    this.root.dispatchEvent(new KeyboardEvent('keydown', { key, shiftKey, cancelable: true }));
   }
 
   /** Update the highlighted range without changing the visible month. */
@@ -159,6 +176,13 @@ export class CalendarView {
   clearPreviewPublic(): void {
     this.clearPreview();
   }
+
+  private onLeave = (): void => {
+    if (this.opt.rangeStart && !this.opt.rangeEnd) {
+      if (this.opt.onHoverEnd) this.opt.onHoverEnd();
+      else this.clearPreview();
+    }
+  };
 
   private applyRange(cell: HTMLElement, iso: ISODate): void {
     const a = this.opt.rangeStart || '';
@@ -199,6 +223,76 @@ export class CalendarView {
     });
   }
 
+  // ===== Cursor & limits =====
+
+  private moveTo(d: Date): void {
+    this.greg = d;
+    this.heb = { ...gregToHebParts(d) };
+  }
+
+  /** Mouse browsing: any month down to the calendar's floor can be looked at. */
+  private browse(d: Date): void {
+    this.moveTo(clampToMin(d));
+    this.render();
+  }
+
+  /** Keyboard: the cursor never leaves [min, max]. */
+  private step(d: Date): void {
+    this.moveTo(this.clampToLimits(d));
+    // Only a move at the picker's own precision selects something; stepping
+    // through the months / years sub-views of a day picker is just browsing.
+    if (this.gridView === this.baseView() && this.opt.markSelected !== false) {
+      this.selected = this.getISO();
+      this.render();
+      if (this.opt.onChange) this.opt.onChange(this.selected);
+    } else {
+      this.render();
+    }
+  }
+
+  private clampToLimits(d: Date): Date {
+    const iso = toISO(d);
+    const lo = splitDateTime(this.opt.min).date;
+    const hi = splitDateTime(this.opt.max).date;
+    if (lo && compareISO(iso, lo) < 0) return clampToMin(parseISO(lo)!);
+    if (hi && compareISO(iso, hi) > 0) return clampToMin(parseISO(hi)!);
+    return clampToMin(d);
+  }
+
+  private isDisabled(first: ISODate, last: ISODate = first): boolean {
+    return isOutOfRange(first, last, this.opt.min, this.opt.max);
+  }
+
+  private span(d: Date, unit: 'month' | 'year'): [ISODate, ISODate] {
+    return unitSpan(d, unit, this.opt.type);
+  }
+
+  /** The cursor moved `n` months, keeping its day (clamped to the month). */
+  private monthsAway(n: number): Date {
+    if (this.opt.type === 'gregorian') {
+      const total = this.greg.getFullYear() * 12 + this.greg.getMonth() + n;
+      return makeGreg(Math.floor(total / 12), ((total % 12) + 12) % 12, this.greg.getDate());
+    }
+    let at = { year: this.heb.year, month: this.heb.month };
+    for (let i = 0; i < Math.abs(n); i++) at = neighborHebMonth(at, n < 0 ? -1 : 1);
+    return hebToGreg(at.year, at.month, this.heb.day)!;
+  }
+
+  /** The cursor moved `n` years, keeping its month and day (clamped). */
+  private yearsAway(n: number): Date {
+    if (this.opt.type === 'gregorian') {
+      return makeGreg(this.greg.getFullYear() + n, this.greg.getMonth(), this.greg.getDate());
+    }
+    const year = Math.max(1, this.heb.year + n); // floor: Hebrew year 1
+    return hebToGreg(year, sameHebMonthInYear(year, this.heb.month).num, this.heb.day)!;
+  }
+
+  private cursorYear(): number {
+    return this.opt.type === 'gregorian' ? this.greg.getFullYear() : this.heb.year;
+  }
+
+  // ===== Day interaction =====
+
   private wireDay(cell: HTMLButtonElement, iso: ISODate): void {
     cell.dataset.iso = iso;
     this.applyRange(cell, iso);
@@ -216,11 +310,19 @@ export class CalendarView {
       // Keep focus on the calendar root (not the cell button) so the keyboard
       // handler keeps receiving keys after a mouse selection.
       e.preventDefault();
-      this.root.focus();
+      this.focus();
     });
     // Double-click is detected manually (by date + timing) rather than via the
     // native `dblclick`, because a single click re-renders the grid and replaces
     // this element — which would stop the native dblclick from ever firing.
+    cell.onclick = (e) => {
+      e.stopPropagation();
+      if (this.isDisabled(iso)) return;
+      this.activate(iso, () => {
+        this.moveTo(parseISO(iso)!);
+        this.commit();
+      });
+    };
   }
 
   /** Run a day's single-click action, detecting a double-click (same day within
@@ -229,7 +331,7 @@ export class CalendarView {
     const now = Date.now();
     if (this.lastClick && this.lastClick.iso === iso && now - this.lastClick.t < 350) {
       this.lastClick = null;
-      if (this.opt.onDblPick && !this.isDisabled(iso)) {
+      if (this.opt.onDblPick) {
         this.opt.onDblPick(iso);
         return;
       }
@@ -238,19 +340,13 @@ export class CalendarView {
     single();
   }
 
+  /** Pick what the cursor stands on, unless it lies outside [min, max]. */
   private commit(): void {
-    this.opt.onPick(this.getISO());
-  }
-  private changed(): void {
-    if (this.opt.onChange) this.opt.onChange(this.getISO());
-  }
-
-  private isDisabled(iso: ISODate): boolean {
-    // Hard floor: nothing before the Hebrew epoch (1 Tishrei, year 1).
-    if (compareISO(iso, MIN_ISO) < 0) return true;
-    if (this.opt.min && compareISO(iso, this.opt.min) < 0) return true;
-    if (this.opt.max && compareISO(iso, this.opt.max) > 0) return true;
-    return false;
+    if (!this.canPick(toISO(this.greg))) return;
+    const iso = this.getISO();
+    this.selected = iso;
+    this.render(); // reflect the new selection in the DOM immediately
+    this.opt.onPick(iso);
   }
 
   // ===== Rendering =====
@@ -258,17 +354,17 @@ export class CalendarView {
     // Preserve keyboard focus across grid rebuilds: if focus is currently on
     // the calendar root (or any cell inside it — e.g. right after a mouse
     // click), restore it to the root so arrow-key navigation keeps working.
-    const keepFocus =
-      typeof document !== 'undefined' &&
-      (document.activeElement === this.root ||
-        this.root.contains(document.activeElement));
+    const active = (this.root.getRootNode() as Document | ShadowRoot).activeElement ?? null;
+    const keepFocus = !!active && this.root.contains(active);
     // A rebuild destroys the cell the tooltip was anchored to — hide it so it
     // doesn't linger over a now-stale position (e.g. after keyboard nav).
     hideTip();
     this.root.innerHTML = '';
-    if (this.opt.type === 'gregorian') this.renderGreg();
-    else this.renderHeb();
-    if (keepFocus) this.root.focus();
+    if (this.gridView === 'months') this.renderMonths();
+    else if (this.gridView === 'years') this.renderYears();
+    else this.renderDays();
+    this.renderPreview();
+    if (keepFocus) this.focus();
   }
 
   private makeHeader(
@@ -284,6 +380,7 @@ export class CalendarView {
       const b = el('button', cls) as HTMLButtonElement;
       b.type = 'button';
       b.innerHTML = html;
+      b.setAttribute('aria-label', tip);
       if (this.opt.showTooltips) b.title = tip;
       b.onclick = (e) => { e.stopPropagation(); fn(); };
       return b;
@@ -297,6 +394,28 @@ export class CalendarView {
     head.appendChild(navBtn('hdp-nav', '&#8250;', nextTip, onNext));
     if (yearNav) head.appendChild(navBtn('hdp-nav hdp-nav-year', '&#187;', yearNav.nextTip, yearNav.onNext));
     this.root.appendChild(head);
+  }
+
+  private pill(text: string, tip: string, onClick: () => void): HTMLButtonElement {
+    const b = el('button', 'hdp-pill') as HTMLButtonElement;
+    b.type = 'button';
+    b.textContent = text;
+    if (this.opt.showTooltips) b.title = tip;
+    b.onclick = (e) => { e.stopPropagation(); onClick(); };
+    return b;
+  }
+
+  private showGrid(view: GridView): void {
+    this.gridView = view;
+    this.render();
+  }
+
+  private yearText(y: number): string {
+    return this.opt.type === 'gregorian' ? String(y) : hebYearGematria(y);
+  }
+
+  private yearPill(): HTMLButtonElement {
+    return this.pill(this.yearText(this.cursorYear()), this.opt.labels.pickYear, () => this.showGrid('years'));
   }
 
   private weekdayRow(): void {
@@ -337,665 +456,384 @@ export class CalendarView {
     }
   }
 
-  // ----- Gregorian -----
-  private renderGreg(): void {
-    const cur = this.greg;
-    const curY = cur.getFullYear();
-    const curM = cur.getMonth();
-    const curD = cur.getDate();
-    const monthNames = gregMonthNames();
+  // ----- Day grid -----
+  private renderDays(): void {
     const L = this.opt.labels;
-
-    const mBtn = pill(monthNames[curM], L.pickMonth, () => {
-      this.gridView = 'months';
-      this.render();
-    });
-    const yBtn = pill(String(curY), L.pickYear, () => {
-      this.gridView = 'years';
-      this.yearBlockStart = null;
-      this.render();
-    });
-
-    if (this.gridView === 'months') {
-      this.makeHeader(
-        [pill(String(curY), L.pickYear, () => { this.gridView = 'years'; this.yearBlockStart = null; this.render(); })],
-        () => this.shiftGregYear(-1),
-        () => this.shiftGregYear(1),
-        `${L.prevYear} (PgUp)`,
-        `${L.nextYear} (PgDn)`
-      );
-      this.renderGregMonthsGrid(curY, curM, curD);
-      return;
-    }
-    if (this.gridView === 'years') {
-      const start = this.gregBlockStart(curY);
-      this.makeHeader(
-        [yearRangeLabel(start)],
-        () => this.pageGregYearBlock(-1),
-        () => this.pageGregYearBlock(1),
-        'PgUp',
-        'PgDn'
-      );
-      this.renderGregYearsGrid(start, curY, curM, curD);
-      return;
-    }
+    const greg = this.opt.type === 'gregorian';
+    const monthOf = (d: Date): string =>
+      greg
+        ? gregMonthNames(this.opt.locale)[d.getMonth()]
+        : getMonthsForYear(gregToHebParts(d).year, this.opt.locale).find((m) => m.num === gregToHebParts(d).month)!.name;
+    const prevYear = this.cursorYear() - 1;
+    // Hebrew neighbors vary with the year's length, so their tooltips name the target.
+    const named = (label: string, name: string): string => (greg ? label : `${label} - ${name}`);
 
     this.makeHeader(
-      [mBtn, yBtn],
-      () => this.shiftGregMonth(-1),
-      () => this.shiftGregMonth(1),
-      `${L.prevMonth} (PgUp)`,
-      `${L.nextMonth} (PgDn)`,
+      [this.pill(monthOf(this.greg), L.pickMonth, () => this.showGrid('months')), this.yearPill()],
+      () => this.browse(this.monthsAway(-1)),
+      () => this.browse(this.monthsAway(1)),
+      `${named(L.prevMonth, monthOf(this.monthsAway(-1)))} (PgUp)`,
+      `${named(L.nextMonth, monthOf(this.monthsAway(1)))} (PgDn)`,
       {
-        onPrev: () => this.shiftGregYear(-1),
-        onNext: () => this.shiftGregYear(1),
-        prevTip: `${L.jumpPrevYear} (Shift+PgUp)`,
-        nextTip: `${L.jumpNextYear} (Shift+PgDn)`
+        onPrev: () => this.browse(this.yearsAway(-1)),
+        onNext: () => this.browse(this.yearsAway(1)),
+        prevTip: `${named(L.jumpPrevYear, this.yearText(prevYear))} (Shift+PgUp)`,
+        nextTip: `${named(L.jumpNextYear, this.yearText(prevYear + 2))} (Shift+PgDn)`
       }
     );
 
-    // Hebrew span subtitle
+    // The other calendar's span of the visible month
+    const [firstISO, lastISO] = this.span(this.greg, 'month');
+    const first = parseISO(firstISO)!;
+    const last = parseISO(lastISO)!;
     const sub = el('div', 'hdp-sub');
-    sub.textContent = this.gregHebSubtitle(curY, curM);
+    sub.textContent = greg ? this.gregHebSubtitle(first, last) : this.hebGregSubtitle(first, last);
     this.root.appendChild(sub);
 
     this.weekdayRow();
 
     const grid = el('div', 'hdp-grid');
-    const first = makeGreg(curY, curM, 1);
-    const firstWd = first.getDay();
-    const lastDay = makeGreg(curY, curM, 31).getDate();
-    const rows = Math.ceil((firstWd + lastDay) / 7);
-    const total = rows * 7;
-    const today = new Date();
+    const lead = first.getDay();
+    const monthDays = greg ? last.getDate() : gregToHebParts(last).day;
+    const total = Math.ceil((lead + monthDays) / 7) * 7;
+    const todayISO = toISO(new Date());
+    const cursorISO = toISO(this.greg);
     for (let i = 0; i < total; i++) {
-      const dayNum = i - firstWd + 1; // <=0 prev month, 1..lastDay this, >lastDay next
-      const inMonth = dayNum >= 1 && dayNum <= lastDay;
+      const offset = i - lead; // days from the 1st of the month
+      const inMonth = offset >= 0 && offset < monthDays;
       if (!inMonth && !this.opt.outsideDays) {
         grid.appendChild(el('div', 'hdp-cell is-blank'));
         continue;
       }
       const date = new Date(first);
-      date.setDate(dayNum);
+      date.setDate(first.getDate() + offset);
       const iso = toISO(date);
       const cell = el('button', 'hdp-cell') as HTMLButtonElement;
       cell.type = 'button';
+      cell.tabIndex = -1; // one Tab stop per calendar; the arrows move inside it
       if (!inMonth) cell.classList.add('is-outside');
-      if (inMonth && this.opt.markSelected !== false && dayNum === curD) cell.classList.add('is-selected');
-      if (sameDay(today, date)) cell.classList.add('is-today');
+      if (inMonth && this.opt.markSelected !== false && iso === this.selected) cell.classList.add('is-selected');
+      if (iso === cursorISO) cell.classList.add('is-cursor');
+      if (iso === todayISO) cell.classList.add('is-today');
       if (this.isDisabled(iso)) cell.classList.add('is-disabled');
-      cell.innerHTML = `<span class="hdp-num">${date.getDate()}</span><span class="hdp-gem-sm">${hebDayGematria(gregToHebParts(date).day)}</span>`;
+      const gematria = hebDayGematria(gregToHebParts(date).day);
+      cell.innerHTML = greg
+        ? `<span class="hdp-num">${date.getDate()}</span><span class="hdp-gem-sm">${gematria}</span>`
+        : `<span class="hdp-gem">${gematria}</span><span class="hdp-num">${date.getDate()}</span>`;
       this.decorateDayCell(cell, date);
       this.wireDay(cell, iso);
-      cell.onclick = (e) => {
-        e.stopPropagation();
-        if (this.isDisabled(iso)) return;
-        this.activate(iso, () => {
-          this.greg = date;
-          this.heb = { ...gregToHebParts(date) };
-          this.render(); // reflect the new selection in the DOM immediately
-          this.commit();
-        });
-      };
       grid.appendChild(cell);
     }
     this.root.appendChild(grid);
-    this.preview();
   }
 
-  private renderGregMonthsGrid(curY: number, curM: number, curD: number): void {
-    const grid = el('div', 'hdp-mygrid hdp-mygrid-m');
-    gregMonthNames().forEach((n, i) => {
-      const c = el('button', 'hdp-mycell' + (i === curM ? ' is-selected' : '')) as HTMLButtonElement;
-      c.type = 'button';
-      c.textContent = n;
-      c.onclick = (e) => {
-        e.stopPropagation();
-        this.greg = clampToMin(makeGreg(curY, i, curD));
-        this.heb = { ...gregToHebParts(this.greg) };
-        if (this.opt.precision === 'month') {
-          this.commit();
-        } else {
-          this.gridView = null;
-          this.render();
-        }
-      };
-      grid.appendChild(c);
-    });
-    this.root.appendChild(grid);
-    this.preview();
-  }
-
-  private renderGregYearsGrid(start: number, selY: number, curM: number, curD: number): void {
-    const grid = el('div', 'hdp-mygrid hdp-mygrid-y');
-    const minYear = MIN_DATE.getFullYear();
-    for (let y = start; y <= start + YEAR_BLOCK - 1; y++) {
-      const c = el('button', 'hdp-mycell' + (y === selY ? ' is-selected' : '')) as HTMLButtonElement;
-      c.type = 'button';
-      c.textContent = String(y);
-      if (y < minYear) {
-        // before the Hebrew epoch — visible but not selectable
-        c.classList.add('is-disabled');
-        c.disabled = true;
-        grid.appendChild(c);
-        continue;
-      }
-      c.onclick = (e) => {
-        e.stopPropagation();
-        this.greg = clampToMin(makeGreg(y, curM, curD));
-        this.heb = { ...gregToHebParts(this.greg) };
-        if (this.opt.precision === 'year') {
-          this.render(); // reflect the new selection immediately
-          this.commit();
-        } else {
-          this.gridView = 'months';
-          this.yearBlockStart = null;
-          this.render();
-        }
-      };
-      grid.appendChild(c);
-    }
-    this.root.appendChild(grid);
-    this.preview();
-  }
-
-  private gregHebSubtitle(curY: number, curM: number): string {
-    const start = gregToHebParts(makeGreg(curY, curM, 1));
-    const end = gregToHebParts(makeGreg(curY, curM, 31));
-    const sName = getMonthsForYear(start.year).find((m) => m.num === start.month);
-    const eName = getMonthsForYear(end.year).find((m) => m.num === end.month);
-    if (!sName || !eName) return '';
+  private gregHebSubtitle(first: Date, last: Date): string {
+    const start = gregToHebParts(first);
+    const end = gregToHebParts(last);
+    const name = (p: HebrewParts): string =>
+      getMonthsForYear(p.year, this.opt.locale).find((m) => m.num === p.month)!.name;
     // Subtitle shows the full year with the millennium prefix, e.g. ה׳תשפ״ו
     // (the pills/headers keep the short form).
     if (start.year === end.year && start.month === end.month) {
-      return `${sName.name} ${hebYearGematriaFull(start.year)}`;
+      return `${name(start)} ${hebYearGematriaFull(start.year)}`;
     }
-    return `${sName.name} – ${eName.name} ${hebYearGematriaFull(end.year)}`;
+    const from = start.year === end.year ? '' : ` ${hebYearGematriaFull(start.year)}`;
+    return `${name(start)}${from} – ${name(end)} ${hebYearGematriaFull(end.year)}`;
   }
 
-  private shiftGregMonth(delta: number): void {
-    const raw = this.greg.getMonth() + delta;
-    const ny = this.greg.getFullYear() + Math.floor(raw / 12);
-    const nm = ((raw % 12) + 12) % 12;
-    this.greg = clampToMin(makeGreg(ny, nm, this.greg.getDate()));
-    this.heb = { ...gregToHebParts(this.greg) };
-    this.render();
-  }
-  private shiftGregYear(delta: number): void {
-    this.greg = clampToMin(
-      makeGreg(this.greg.getFullYear() + delta, this.greg.getMonth(), this.greg.getDate())
-    );
-    this.heb = { ...gregToHebParts(this.greg) };
-    this.render();
-  }
-  /** Resolve the 20-year block start for the years grid (aligned to YEAR_BLOCK). */
-  private gregBlockStart(selY: number): number {
-    if (this.yearBlockStart === null) this.yearBlockStart = Math.floor(selY / YEAR_BLOCK) * YEAR_BLOCK;
-    return this.yearBlockStart;
-  }
-  /** Page the visible 20-year block (and move the selection with it), never
-   * paging past the block that holds the Hebrew-epoch floor. */
-  private pageGregYearBlock(dir: number): void {
-    const minBlock = Math.floor(MIN_DATE.getFullYear() / YEAR_BLOCK) * YEAR_BLOCK;
-    const next = this.gregBlockStart(this.greg.getFullYear()) + dir * YEAR_BLOCK;
-    if (next < minBlock) return;
-    this.yearBlockStart = next;
-    this.shiftGregYear(dir * YEAR_BLOCK);
+  private hebGregSubtitle(first: Date, last: Date): string {
+    const ms = gregMonthNames(this.opt.locale);
+    if (first.getFullYear() === last.getFullYear() && first.getMonth() === last.getMonth()) {
+      return `${ms[first.getMonth()]} ${first.getFullYear()}`;
+    }
+    const from = first.getFullYear() === last.getFullYear() ? '' : ` ${first.getFullYear()}`;
+    return `${ms[first.getMonth()]}${from} – ${ms[last.getMonth()]} ${last.getFullYear()}`;
   }
 
-  // ----- Hebrew -----
-  private renderHeb(): void {
+  // ----- Months / years grids -----
+
+  /** One cell of the months / years grid. Picks at the picker's own precision,
+   * otherwise opens the next, finer view. */
+  private unitCell(text: string, date: Date | null, unit: 'month' | 'year', disabled: boolean): HTMLButtonElement {
+    const isPick = this.opt.precision === unit;
+    // A pick grid marks the selection; a drill-down grid marks where we are.
+    const marked = isPick ? parseISO(this.selected) : this.greg;
+    const c = el('button', 'hdp-mycell') as HTMLButtonElement;
+    c.type = 'button';
+    c.tabIndex = -1;
+    c.textContent = text;
+    if (date && marked && this.sameUnit(marked, date, unit)) c.classList.add('is-selected');
+    if (date && isPick) this.applyUnitRange(c, date, unit);
+    if (date && this.sameUnit(this.greg, date, unit)) c.classList.add('is-cursor');
+    if (!date || disabled) {
+      c.classList.add('is-disabled');
+      c.disabled = true;
+      return c;
+    }
+    c.onclick = (e) => {
+      e.stopPropagation();
+      this.moveTo(clampToMin(date));
+      if (isPick) this.commit();
+      else this.showGrid(unit === 'year' ? 'months' : null);
+    };
+    return c;
+  }
+
+  /** Range mode at month / year precision: mark the endpoints and what's between. */
+  private applyUnitRange(cell: HTMLElement, date: Date, unit: 'month' | 'year'): void {
+    const [a, b] = [parseISO(this.opt.rangeStart), parseISO(this.opt.rangeEnd)];
+    if (!a) return;
+    if (this.sameUnit(a, date, unit) || (b && this.sameUnit(b, date, unit))) cell.classList.add('is-selected');
+    else if (b && date > a && date < b) cell.classList.add('is-in-range');
+  }
+
+  private sameUnit(a: Date, b: Date, unit: 'month' | 'year'): boolean {
+    if (this.opt.type === 'gregorian') {
+      return a.getFullYear() === b.getFullYear() && (unit === 'year' || a.getMonth() === b.getMonth());
+    }
+    const x = gregToHebParts(a);
+    const y = gregToHebParts(b);
+    return x.year === y.year && (unit === 'year' || x.month === y.month);
+  }
+
+  private renderMonths(): void {
     const L = this.opt.labels;
-    let months = getMonthsForYear(this.heb.year);
-    if (months.length === 0) {
-      // Defense-in-depth: an unsupported/extreme year yields no months. Rather
-      // than crash, fall back to today's Hebrew date.
-      this.heb = { ...gregToHebParts(new Date()) };
-      this.greg = new Date();
-      months = getMonthsForYear(this.heb.year);
-    }
-    const curMonth = months.find((m) => m.num === this.heb.month) || months[0];
-    this.heb.month = curMonth.num;
-
-    const mBtn = pill(curMonth.name, L.pickMonth, () => {
-      this.gridView = 'months';
-      this.render();
-    });
-    const yBtn = pill(hebYearGematria(this.heb.year), L.pickYear, () => {
-      this.gridView = 'years';
-      this.yearBlockStart = null;
-      this.render();
-    });
-
-    if (this.gridView === 'months') {
-      this.makeHeader(
-        [pill(hebYearGematria(this.heb.year), L.pickYear, () => { this.gridView = 'years'; this.yearBlockStart = null; this.render(); })],
-        () => this.shiftHebYear(-1),
-        () => this.shiftHebYear(1),
-        `${L.prevYear} - ${hebYearGematria(this.heb.year - 1)} (PgUp)`,
-        `${L.nextYear} - ${hebYearGematria(this.heb.year + 1)} (PgDn)`
-      );
-      this.renderHebMonthsGrid();
-      return;
-    }
-    if (this.gridView === 'years') {
-      const start = this.hebBlockStart(this.heb.year);
-      this.makeHeader(
-        [yearRangeLabelHeb(start)],
-        () => this.pageHebYearBlock(-1),
-        () => this.pageHebYearBlock(1),
-        'PgUp',
-        'PgDn'
-      );
-      this.renderHebYearsGrid(start);
-      return;
-    }
-
-    const prevInfo = this.neighborHebMonth(-1);
-    const nextInfo = this.neighborHebMonth(1);
+    const greg = this.opt.type === 'gregorian';
+    const year = this.cursorYear();
+    const yearTip = (label: string, y: number): string => (greg ? label : `${label} - ${hebYearGematria(y)}`);
     this.makeHeader(
-      [mBtn, yBtn],
-      () => this.shiftHebMonth(-1),
-      () => this.shiftHebMonth(1),
-      `${L.prevMonth} - ${prevInfo.name} (PgUp)`,
-      `${L.nextMonth} - ${nextInfo.name} (PgDn)`,
-      {
-        onPrev: () => this.hebYearJump(-1),
-        onNext: () => this.hebYearJump(1),
-        prevTip: `${L.jumpPrevYear} - ${hebYearGematria(this.heb.year - 1)} (Shift+PgUp)`,
-        nextTip: `${L.jumpNextYear} - ${hebYearGematria(this.heb.year + 1)} (Shift+PgDn)`
-      }
+      [this.yearPill()],
+      () => this.browse(this.yearsAway(-1)),
+      () => this.browse(this.yearsAway(1)),
+      `${yearTip(L.prevYear, year - 1)} (PgUp)`,
+      `${yearTip(L.nextYear, year + 1)} (PgDn)`
     );
-
-    const sub = el('div', 'hdp-sub');
-    sub.textContent = this.hebGregSubtitle(curMonth);
-    this.root.appendChild(sub);
-
-    this.weekdayRow();
-
-    const grid = el('div', 'hdp-grid');
-    const firstGreg = hebToGreg(this.heb.year, this.heb.month, 1);
-    const firstWd = firstGreg ? firstGreg.getDay() : 0;
-    const base = firstGreg
-      ? new Date(firstGreg.getFullYear(), firstGreg.getMonth(), firstGreg.getDate())
-      : new Date();
-    const rows = Math.ceil((firstWd + curMonth.days) / 7);
-    const total = rows * 7;
-    const todayHeb = gregToHebParts(new Date());
-    for (let i = 0; i < total; i++) {
-      const offset = i - firstWd; // day-1 offset from the 1st of the month
-      const gr = new Date(base.getFullYear(), base.getMonth(), base.getDate() + offset);
-      const parts = gregToHebParts(gr);
-      const inMonth = parts.year === this.heb.year && parts.month === this.heb.month;
-      if (!inMonth && !this.opt.outsideDays) {
-        grid.appendChild(el('div', 'hdp-cell is-blank'));
-        continue;
-      }
-      const iso = toISO(gr);
-      const cell = el('button', 'hdp-cell') as HTMLButtonElement;
-      cell.type = 'button';
-      if (!inMonth) cell.classList.add('is-outside');
-      if (inMonth && this.opt.markSelected !== false && parts.day === this.heb.day) {
-        cell.classList.add('is-selected');
-      }
-      if (todayHeb.year === parts.year && todayHeb.month === parts.month && todayHeb.day === parts.day) {
-        cell.classList.add('is-today');
-      }
-      if (this.isDisabled(iso)) cell.classList.add('is-disabled');
-      cell.innerHTML = `<span class="hdp-gem">${hebDayGematria(parts.day)}</span><span class="hdp-num">${gr.getDate()}</span>`;
-      this.decorateDayCell(cell, gr);
-      this.wireDay(cell, iso);
-      cell.onclick = (e) => {
-        e.stopPropagation();
-        if (this.isDisabled(iso)) return;
-        this.activate(iso, () => {
-          this.heb = { ...parts };
-          this.greg = gr;
-          this.render(); // reflect the new selection in the DOM immediately
-          this.commit();
-        });
-      };
-      grid.appendChild(cell);
-    }
-    this.root.appendChild(grid);
-    this.preview();
-  }
-
-  private renderHebMonthsGrid(): void {
-    const months = getMonthsForYear(this.heb.year);
     const grid = el('div', 'hdp-mygrid hdp-mygrid-m');
-    months.forEach((m) => {
-      const c = el('button', 'hdp-mycell' + (m.num === this.heb.month ? ' is-selected' : '')) as HTMLButtonElement;
-      c.type = 'button';
-      c.textContent = m.name;
-      c.onclick = (e) => {
-        e.stopPropagation();
-        this.heb.month = m.num;
-        if (this.heb.day > m.days) this.heb.day = m.days;
-        const gr = hebToGreg(this.heb.year, this.heb.month, this.heb.day);
-        if (gr) this.greg = gr;
-        if (this.opt.precision === 'month') {
-          this.commit();
-        } else {
-          this.gridView = null;
-          this.render();
-        }
-      };
-      grid.appendChild(c);
+    const cells: Array<[string, Date]> = greg
+      ? gregMonthNames(this.opt.locale).map((n, i) => [n, makeGreg(year, i, this.greg.getDate())])
+      : getMonthsForYear(year, this.opt.locale).map((m) => [m.name, hebToGreg(year, m.num, this.heb.day)!]);
+    cells.forEach(([name, date]) => {
+      grid.appendChild(this.unitCell(name, date, 'month', this.isDisabled(...this.span(date, 'month'))));
     });
     this.root.appendChild(grid);
-    this.preview();
   }
 
-  private renderHebYearsGrid(start: number): void {
+  private renderYears(): void {
+    const greg = this.opt.type === 'gregorian';
+    const start = this.blockStart();
+    const text = (y: number): string => (greg ? String(y) : hebYearGematriaFull(Math.max(1, y)));
+    const label = el('div', 'hdp-title-text');
+    // Hebrew years take the full form with the millennium letter (ה׳תשפ״ו, …) so
+    // it's always clear which millennium the visible block belongs to.
+    label.textContent = `${text(start)} – ${text(start + YEAR_BLOCK - 1)}`;
+    this.makeHeader(
+      [label],
+      () => this.pageYears(-1, (d) => this.browse(d)),
+      () => this.pageYears(1, (d) => this.browse(d)),
+      'PgUp',
+      'PgDn'
+    );
     const grid = el('div', 'hdp-mygrid hdp-mygrid-y');
-    for (let y = start; y <= start + YEAR_BLOCK - 1; y++) {
-      const c = el('button', 'hdp-mycell' + (y === this.heb.year ? ' is-selected' : '')) as HTMLButtonElement;
-      c.type = 'button';
-      c.textContent = hebYearGematria(y);
-      if (y < 1) {
-        // before the Hebrew epoch — visible but not selectable
-        c.classList.add('is-disabled');
-        c.disabled = true;
-        grid.appendChild(c);
-        continue;
-      }
-      c.onclick = (e) => {
-        e.stopPropagation();
-        this.heb.year = y;
-        const ms = getMonthsForYear(y);
-        if (!ms.find((m) => m.num === this.heb.month)) this.heb.month = ms[0].num;
-        if (this.opt.precision === 'year') {
-          const gr = hebToGreg(this.heb.year, ms[0].num, 1);
-          if (gr) this.greg = gr;
-          this.render(); // reflect the new selection immediately
-          this.commit();
-        } else {
-          this.gridView = 'months';
-          this.yearBlockStart = null;
-          this.render();
-        }
-      };
-      grid.appendChild(c);
+    const limited = !!(this.opt.min || this.opt.max);
+    for (let y = start; y < start + YEAR_BLOCK; y++) {
+      // years before the Hebrew epoch are visible but not selectable
+      const date = y < this.firstYear() ? null : this.yearsAway(y - this.cursorYear());
+      const disabled = !date || (limited && this.isDisabled(...this.span(date, 'year')));
+      grid.appendChild(this.unitCell(this.yearText(y), date, 'year', disabled));
     }
     this.root.appendChild(grid);
-    this.preview();
   }
 
-  private hebBlockStart(selY: number): number {
-    if (this.yearBlockStart === null) this.yearBlockStart = Math.floor(selY / YEAR_BLOCK) * YEAR_BLOCK;
-    return this.yearBlockStart;
-  }
-  private pageHebYearBlock(dir: number): void {
-    const next = this.hebBlockStart(this.heb.year) + dir * YEAR_BLOCK;
-    if (next < 0) return; // block 0–19 already holds Hebrew year 1
-    this.yearBlockStart = next;
-    this.shiftHebYear(dir * YEAR_BLOCK);
+  /** Start year of the 20-year block the cursor is in (aligned to YEAR_BLOCK). */
+  private blockStart(): number {
+    return Math.floor(this.cursorYear() / YEAR_BLOCK) * YEAR_BLOCK;
   }
 
-  private neighborHebMonth(delta: number): { year: number; month: string; name: string } {
-    let yr = this.heb.year;
-    let list = getMonthsForYear(yr);
-    let idx = list.findIndex((m) => m.num === this.heb.month);
-    if (idx < 0) idx = 0;
-    idx += delta;
-    if (idx < 0) {
-      if (yr - 1 < 1) {
-        // already at Tishrei of Hebrew year 1 — there is no earlier month
-        idx = 0;
-      } else {
-        yr -= 1;
-        list = getMonthsForYear(yr);
-        idx = list.length - 1;
-      }
-    } else if (idx >= list.length) {
-      yr += 1;
-      list = getMonthsForYear(yr);
-      idx = 0;
-    }
-    return { year: yr, month: list[idx].num, name: list[idx].name };
+  /** Page a whole 20-year block, never past the one holding the Hebrew epoch. */
+  private pageYears(dir: number, move: (d: Date) => void): void {
+    if (this.blockStart() + dir * YEAR_BLOCK + YEAR_BLOCK - 1 < this.firstYear()) return;
+    move(this.yearsAway(dir * YEAR_BLOCK));
   }
 
-  private hebGregSubtitle(curMonth: { num: string; days: number }): string {
-    const gFirst = hebToGreg(this.heb.year, this.heb.month, 1);
-    const gLast = hebToGreg(this.heb.year, this.heb.month, curMonth.days);
-    if (!gFirst || !gLast) return '';
-    const ms = gregMonthNames();
-    if (gFirst.getFullYear() === gLast.getFullYear() && gFirst.getMonth() === gLast.getMonth()) {
-      return `${ms[gFirst.getMonth()]} ${gFirst.getFullYear()}`;
-    }
-    return `${ms[gFirst.getMonth()]} – ${ms[gLast.getMonth()]} ${gLast.getFullYear()}`;
-  }
-
-  private shiftHebMonth(delta: number): void {
-    const n = this.neighborHebMonth(delta);
-    this.heb.year = n.year;
-    this.heb.month = n.month;
-    const cur = getMonthsForYear(n.year).find((m) => m.num === n.month)!;
-    if (this.heb.day > cur.days) this.heb.day = cur.days;
-    this.render();
-  }
-  private shiftHebYear(delta: number): void {
-    this.heb.year = Math.max(1, this.heb.year + delta); // floor: Hebrew year 1
-    const ms = getMonthsForYear(this.heb.year);
-    if (!ms.find((m) => m.num === this.heb.month)) this.heb.month = ms[0].num;
-    this.render();
-  }
-  /** Day-view full-year jump (keeps the selected day, clamped to the month). */
-  private hebYearJump(delta: number): void {
-    this.heb.year = Math.max(1, this.heb.year + delta); // floor: Hebrew year 1
-    const ms = getMonthsForYear(this.heb.year);
-    const cur = ms.find((m) => m.num === this.heb.month) || ms[0];
-    this.heb.month = cur.num;
-    if (this.heb.day > cur.days) this.heb.day = cur.days;
-    const gr = hebToGreg(this.heb.year, this.heb.month, this.heb.day);
-    if (gr) this.greg = gr;
-    this.render();
+  /** The year of the Hebrew epoch — the picker's hard floor. */
+  private firstYear(): number {
+    return this.opt.type === 'gregorian' ? MIN_DATE.getFullYear() : 1;
   }
 
   // ===== Preview =====
-  private preview(): void {
-    let node = this.root.querySelector('.hdp-preview') as HTMLElement | null;
-    if (!node) {
-      node = el('div', 'hdp-preview');
-      this.root.appendChild(node);
+
+  /** The other calendar's equivalent of the selection, at the picker's precision:
+   * a full day, month + year, or just the year. */
+  private renderPreview(): void {
+    const { precision, type, locale, labels } = this.opt;
+    const node = el('div', 'hdp-preview');
+    let date: Date | null = this.greg;
+    if (this.opt.markSelected !== false) {
+      date = parseISO(this.selected);
+      // A month / year stores its first day; the cursor inside it says more.
+      if (date && precision !== 'day' && this.sameUnit(date, this.greg, precision)) date = this.greg;
     }
-    if (this.opt.type === 'gregorian') {
-      // Show the Hebrew equivalent at the SAME precision as the picker: a full
-      // day, month + year, or just the year — never the day for month/year.
-      let text: string;
-      if (this.opt.precision === 'year') {
-        text = hebYearGematriaFull(gregToHebParts(this.greg).year);
-      } else if (this.opt.precision === 'month') {
-        text = hebMonthYearLabel(this.greg);
+    let text = '—';
+    if (date && type === 'gregorian') {
+      if (precision === 'year') text = hebYearGematriaFull(gregToHebParts(date).year);
+      else if (precision === 'month') text = hebMonthYearLabel(date, locale);
+      else text = hebFullString(date, locale);
+    } else if (date) {
+      if (precision === 'year') text = String(date.getFullYear());
+      else if (precision === 'month') {
+        text = new Intl.DateTimeFormat(locale, { month: 'long', year: 'numeric' }).format(date);
       } else {
-        text = hebFullString(this.greg);
+        // Outside Hebrew the month is spelled out: "6/10/2026" is June or October,
+        // depending on the reader.
+        const spelled = { day: 'numeric', month: 'short', year: 'numeric' } as const;
+        text = date.toLocaleDateString(locale, /^(he|iw)\b/i.test(locale) ? undefined : spelled);
       }
-      node.textContent = `${this.opt.labels.hebrewPreview}: ${text}`;
-    } else {
-      const g = hebToGreg(this.heb.year, this.heb.month, this.heb.day);
-      let text = '—';
-      if (g) {
-        if (this.opt.precision === 'year') {
-          text = String(g.getFullYear());
-        } else if (this.opt.precision === 'month') {
-          text = new Intl.DateTimeFormat(this.opt.locale, { month: 'long', year: 'numeric' }).format(g);
-        } else {
-          text = g.toLocaleDateString(this.opt.locale);
-        }
-      }
-      node.textContent = `${this.opt.labels.gregorianPreview}: ${text}`;
     }
+    node.textContent = `${type === 'gregorian' ? labels.hebrewPreview : labels.gregorianPreview}: ${text}`;
+    this.root.appendChild(node);
   }
 
   // ===== Keyboard =====
   private onKey = (e: KeyboardEvent): void => {
-    const arrows = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End'];
     if (e.key === 'Enter') {
+      // On a header button Enter presses that button.
+      if (e.target !== this.root) return;
       e.preventDefault();
       // In a drill-down view, Enter goes one level deeper instead of committing.
-      if (this.gridView === 'years') {
-        if (this.opt.precision === 'year') {
-          this.commit();
-        } else {
-          this.gridView = 'months';
-          this.render();
-        }
-      } else if (this.gridView === 'months') {
-        if (this.opt.precision === 'month') {
-          this.commit();
-        } else {
-          this.gridView = null;
-          this.render();
-        }
-      } else {
-        this.commit();
-      }
+      if (this.gridView === 'years' && this.opt.precision !== 'year') this.showGrid('months');
+      else if (this.gridView === 'months' && this.opt.precision === 'day') this.showGrid(null);
+      else this.commit();
       return;
     }
-    if (!arrows.includes(e.key)) return;
+    const move = this.keyTarget(e);
+    if (!move) return;
     e.preventDefault();
-
-    // Sub-views
-    if (this.gridView === 'months') {
-      this.keyMonths(e);
-      return;
-    }
-    if (this.gridView === 'years') {
-      this.keyYears(e);
-      return;
-    }
-    // Day grid
-    if (this.opt.type === 'gregorian') {
-      let dt = new Date(this.greg.getFullYear(), this.greg.getMonth(), this.greg.getDate());
-      if (e.key === 'ArrowRight') dt.setDate(dt.getDate() - 1);
-      else if (e.key === 'ArrowLeft') dt.setDate(dt.getDate() + 1);
-      else if (e.key === 'ArrowUp') dt.setDate(dt.getDate() - 7);
-      else if (e.key === 'ArrowDown') dt.setDate(dt.getDate() + 7);
-      else if (e.key === 'PageUp') { if (e.shiftKey) dt.setFullYear(dt.getFullYear() - 1); else dt.setMonth(dt.getMonth() - 1); }
-      else if (e.key === 'PageDown') { if (e.shiftKey) dt.setFullYear(dt.getFullYear() + 1); else dt.setMonth(dt.getMonth() + 1); }
-      else if (e.key === 'Home') dt = makeGreg(dt.getFullYear(), dt.getMonth(), 1);
-      else if (e.key === 'End') dt = makeGreg(dt.getFullYear(), dt.getMonth(), 31);
-      this.greg = clampToMin(dt);
-      this.heb = { ...gregToHebParts(this.greg) };
-      this.render();
-      this.changed();
-    } else {
-      let gr = hebToGreg(this.heb.year, this.heb.month, this.heb.day);
-      if (!gr) return;
-      gr = new Date(gr.getFullYear(), gr.getMonth(), gr.getDate());
-      if (e.key === 'PageUp' && e.shiftKey) { this.hebYearJump(-1); this.changed(); return; }
-      if (e.key === 'PageDown' && e.shiftKey) { this.hebYearJump(1); this.changed(); return; }
-      if (e.key === 'ArrowRight') gr.setDate(gr.getDate() - 1);
-      else if (e.key === 'ArrowLeft') gr.setDate(gr.getDate() + 1);
-      else if (e.key === 'ArrowUp') gr.setDate(gr.getDate() - 7);
-      else if (e.key === 'ArrowDown') gr.setDate(gr.getDate() + 7);
-      else if (e.key === 'PageUp') gr.setDate(gr.getDate() - 29);
-      else if (e.key === 'PageDown') gr.setDate(gr.getDate() + 29);
-      else if (e.key === 'Home') { this.heb.day = 1; this.render(); this.changed(); return; }
-      else if (e.key === 'End') {
-        const cm = getMonthsForYear(this.heb.year).find((m) => m.num === this.heb.month);
-        if (cm) this.heb.day = cm.days;
-        this.render();
-        this.changed();
-        return;
-      }
-      this.greg = clampToMin(gr);
-      this.heb = { ...gregToHebParts(this.greg) };
-      this.render();
-      this.changed();
-    }
+    move();
   };
 
-  private keyMonths(e: KeyboardEvent): void {
-    if (e.key === 'PageUp' || e.key === 'PageDown') {
-      const dir = e.key === 'PageUp' ? -1 : 1;
-      if (this.opt.type === 'gregorian') this.shiftGregYear(dir);
-      else this.shiftHebYear(dir);
-      return;
-    }
-    if (this.opt.type === 'gregorian') {
-      let mi = this.greg.getMonth();
-      if (e.key === 'ArrowRight') mi -= 1;
-      else if (e.key === 'ArrowLeft') mi += 1;
-      else if (e.key === 'ArrowUp') mi -= 3;
-      else if (e.key === 'ArrowDown') mi += 3;
-      else if (e.key === 'Home') mi = 0;
-      else if (e.key === 'End') mi = 11;
-      let yy = this.greg.getFullYear();
-      while (mi < 0) { mi += 12; yy -= 1; }
-      while (mi > 11) { mi -= 12; yy += 1; }
-      this.greg = clampToMin(makeGreg(yy, mi, this.greg.getDate()));
-      this.heb = { ...gregToHebParts(this.greg) };
-    } else {
-      const months = getMonthsForYear(this.heb.year);
-      let idx = months.findIndex((m) => m.num === this.heb.month);
-      if (idx < 0) idx = 0;
-      if (e.key === 'ArrowRight') idx -= 1;
-      else if (e.key === 'ArrowLeft') idx += 1;
-      else if (e.key === 'ArrowUp') idx -= 3;
-      else if (e.key === 'ArrowDown') idx += 3;
-      else if (e.key === 'Home') idx = 0;
-      else if (e.key === 'End') idx = months.length - 1;
-      let yy = this.heb.year;
-      let list = months;
-      while (idx < 0) {
-        if (yy - 1 < 1) { idx = 0; break; } // floor: Tishrei of Hebrew year 1
-        yy -= 1; list = getMonthsForYear(yy); idx += list.length;
+  /** What a navigation key does in the current view, or null for other keys. */
+  private keyTarget(e: KeyboardEvent): (() => void) | null {
+    // ←/→ follow the reading direction: in RTL the next day is on the left.
+    const next = this.isRTL() ? 'ArrowLeft' : 'ArrowRight';
+    const prev = this.isRTL() ? 'ArrowRight' : 'ArrowLeft';
+    const page = e.key === 'PageUp' ? -1 : 1;
+    const to = (d: Date) => () => this.step(d);
+
+    if (this.gridView === 'years') {
+      const start = this.blockStart();
+      const move = (n: number) => to(this.yearsAway(n));
+      switch (e.key) {
+        case prev: return move(-1);
+        case next: return move(1);
+        case 'ArrowUp': return move(-4); // 4 columns
+        case 'ArrowDown': return move(4);
+        case 'Home': return move(start - this.cursorYear());
+        case 'End': return move(start + YEAR_BLOCK - 1 - this.cursorYear());
+        case 'PageUp':
+        case 'PageDown': return () => this.pageYears(page, (d) => this.step(d));
       }
-      while (idx >= list.length) { idx -= list.length; yy += 1; list = getMonthsForYear(yy); }
-      this.heb.year = yy;
-      this.heb.month = list[idx].num;
+      return null;
     }
-    this.render();
-    this.changed();
+
+    if (this.gridView === 'months') {
+      const count = this.opt.type === 'gregorian' ? 12 : getMonthsForYear(this.heb.year).length;
+      const index = this.opt.type === 'gregorian'
+        ? this.greg.getMonth()
+        : getMonthsForYear(this.heb.year).findIndex((m) => m.num === this.heb.month);
+      switch (e.key) {
+        case prev: return to(this.monthsAway(-1));
+        case next: return to(this.monthsAway(1));
+        case 'ArrowUp': return to(this.monthsAway(-3)); // 3 columns
+        case 'ArrowDown': return to(this.monthsAway(3));
+        case 'Home': return to(this.monthsAway(-index));
+        case 'End': return to(this.monthsAway(count - 1 - index));
+        case 'PageUp':
+        case 'PageDown': return to(this.yearsAway(page));
+      }
+      return null;
+    }
+
+    const days = (n: number) => {
+      const d = new Date(this.greg);
+      d.setDate(d.getDate() + n);
+      return to(d);
+    };
+    switch (e.key) {
+      case prev: return days(-1);
+      case next: return days(1);
+      case 'ArrowUp': return days(-7);
+      case 'ArrowDown': return days(7);
+      case 'Home': return to(parseISO(this.span(this.greg, 'month')[0])!);
+      case 'End': return to(parseISO(this.span(this.greg, 'month')[1])!);
+      case 'PageUp':
+      case 'PageDown': return to(e.shiftKey ? this.yearsAway(page) : this.monthsAway(page));
+    }
+    return null;
   }
 
-  private keyYears(e: KeyboardEvent): void {
-    const greg = this.opt.type === 'gregorian';
-    const sel = greg ? this.greg.getFullYear() : this.heb.year;
-    const start = greg ? this.gregBlockStart(sel) : this.hebBlockStart(sel);
-    const minBlock = greg
-      ? Math.floor(MIN_DATE.getFullYear() / YEAR_BLOCK) * YEAR_BLOCK
-      : 0; // heb block 0–19 holds year 1
-    if (e.key === 'PageUp' || e.key === 'PageDown') {
-      const dir = e.key === 'PageUp' ? -1 : 1;
-      const next = start + dir * YEAR_BLOCK;
-      if (next < minBlock) return;
-      this.yearBlockStart = next;
-      if (greg) this.shiftGregYear(dir * YEAR_BLOCK);
-      else this.shiftHebYear(dir * YEAR_BLOCK);
-      this.changed();
-      return;
-    }
-    let dy = 0;
-    if (e.key === 'ArrowRight') dy = -1;
-    else if (e.key === 'ArrowLeft') dy = 1;
-    else if (e.key === 'ArrowUp') dy = -4; // 4 columns
-    else if (e.key === 'ArrowDown') dy = 4;
-    else if (e.key === 'Home') dy = start - sel;
-    else if (e.key === 'End') dy = start + YEAR_BLOCK - 1 - sel;
-    const newSel = sel + dy;
-    // Keep the 20-year window fixed; only page it when the selection leaves it.
-    let bs = start;
-    while (newSel < bs) bs -= YEAR_BLOCK;
-    while (newSel > bs + YEAR_BLOCK - 1) bs += YEAR_BLOCK;
-    this.yearBlockStart = Math.max(minBlock, bs);
-    if (greg) this.shiftGregYear(dy);
-    else this.shiftHebYear(dy);
-    this.changed();
+  private isRTL(): boolean {
+    const dir = (this.root.closest('[dir]') as HTMLElement | null)?.dir;
+    return (dir || getComputedStyle(this.root).direction) !== 'ltr';
   }
+}
+
+/** First and last day of the month / year that contains `d`, in a calendar. */
+function unitSpan(d: Date, unit: 'month' | 'year', type: CalendarType): [ISODate, ISODate] {
+  if (type === 'gregorian') {
+    const y = d.getFullYear();
+    if (unit === 'year') return [makeISO(y, 1, 1), makeISO(y, 12, 31)];
+    const m = d.getMonth();
+    return [makeISO(y, m + 1, 1), toISO(makeGreg(y, m, 31))];
+  }
+  const p = gregToHebParts(d);
+  const months = getMonthsForYear(p.year);
+  const from = unit === 'year' ? months[0] : months.find((m) => m.num === p.month)!;
+  const to = unit === 'year' ? months[months.length - 1] : from;
+  return [toISO(from.firstGreg), toISO(hebToGreg(p.year, to.num, to.days))];
+}
+
+/** Whether a day may be picked: it — or, at a coarser precision, some day of its
+ * month / year — lies inside [min, max]. */
+export function isPickable(
+  iso: ISODate,
+  opt: { precision: Precision; type: CalendarType; min?: ISODate | null; max?: ISODate | null }
+): boolean {
+  const d = parseISO(iso);
+  if (!d) return false;
+  const [first, last] = opt.precision === 'day' ? [iso, iso] : unitSpan(d, opt.precision, opt.type);
+  return !isOutOfRange(first, last, opt.min, opt.max);
+}
+
+/** Snap a date to what a picker of this precision stores: the first day of its
+ * month / year in the given calendar (a day stays itself). */
+export function snapToPrecision(iso: ISODate, precision: Precision, type: CalendarType): ISODate {
+  const d = parseISO(iso);
+  return !d || precision === 'day' ? iso : unitSpan(d, precision, type)[0];
+}
+
+/** The Hebrew month before / after, stopping at Tishrei of year 1. */
+function neighborHebMonth(at: { year: number; month: string }, dir: 1 | -1): { year: number; month: string } {
+  const list = getMonthsForYear(at.year);
+  const idx = list.findIndex((m) => m.num === at.month) + dir;
+  if (idx >= list.length) return { year: at.year + 1, month: getMonthsForYear(at.year + 1)[0].num };
+  if (idx >= 0) return { year: at.year, month: list[idx].num };
+  if (at.year <= 1) return at;
+  const prev = getMonthsForYear(at.year - 1);
+  return { year: at.year - 1, month: prev[prev.length - 1].num };
 }
 
 // ===== styled hover tooltip (replaces native title for day events) =====
 let tipEl: HTMLElement | null = null;
-function ensureTip(): HTMLElement {
+function ensureTip(cell: HTMLElement): HTMLElement {
   if (!tipEl) {
     tipEl = document.createElement('div');
     tipEl.className = 'hdp-tip';
     tipEl.setAttribute('role', 'tooltip');
-    document.body.appendChild(tipEl);
   }
+  // A modal dialog / popover paints above everything in <body>, so the tip has to
+  // live inside it.
+  const host = cell.closest('[popover], dialog') ?? document.body;
+  if (tipEl.parentElement !== host) host.appendChild(tipEl);
   return tipEl;
 }
 /** Hide the shared tooltip (e.g. on grid rebuild / keyboard navigation). */
@@ -1011,7 +849,7 @@ export function removeTip(): void {
 }
 function attachTip(cell: HTMLElement, events: JewishEvent[]): void {
   const show = () => {
-    const tip = ensureTip();
+    const tip = ensureTip(cell);
     tip.innerHTML = '';
     events.forEach((e) => {
       const row = document.createElement('div');
@@ -1055,26 +893,6 @@ function el<K extends keyof HTMLElementTagNameMap>(
   if (className) e.className = className;
   return e;
 }
-function pill(text: string, tip: string, onClick: () => void): HTMLButtonElement {
-  const b = el('button', 'hdp-pill') as HTMLButtonElement;
-  b.type = 'button';
-  b.textContent = text;
-  b.title = tip;
-  b.onclick = (e) => { e.stopPropagation(); onClick(); };
-  return b;
-}
-function yearRangeLabel(start: number): HTMLElement {
-  const span = el('div', 'hdp-title-text');
-  span.textContent = `${start} – ${start + YEAR_BLOCK - 1}`;
-  return span;
-}
-function yearRangeLabelHeb(start: number): HTMLElement {
-  const span = el('div', 'hdp-title-text');
-  // Full form with the millennium letter (ה׳תשפ״ו, ד׳תשפ״ו, …) so it's always
-  // clear which millennium the visible 20-year block belongs to.
-  span.textContent = `${hebYearGematriaFull(Math.max(1, start))} – ${hebYearGematriaFull(start + YEAR_BLOCK - 1)}`;
-  return span;
-}
 function isLeapGreg(y: number): boolean {
   return (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
 }
@@ -1086,11 +904,4 @@ function makeGreg(y: number, m: number, day: number): Date {
   const d = new Date(2000, m, Math.min(day, lengths[m]));
   d.setFullYear(y);
   return d;
-}
-function sameDay(a: Date, b: Date): boolean {
-  return (
-    a.getFullYear() === b.getFullYear() &&
-    a.getMonth() === b.getMonth() &&
-    a.getDate() === b.getDate()
-  );
 }

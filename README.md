@@ -138,7 +138,9 @@ Add `import '@simplix-systems/hebrew-date-picker/style.css';` to your global sty
 </script>
 ```
 
-Boolean attributes: `inline`, `highlight-shabbat`, `highlight-holidays`, `show-parasha`, `show-tooltips`, `diaspora`. For ranges or custom `labels`, set the `.value` / `.labels` **properties** in JS. See `examples/demo.html` for a full showcase.
+Every option below is an attribute in kebab-case (`show-parasha`, `time-format`, `display-calendar`, `primary-color`…). A boolean attribute is on when present, and off with `="false"`. The element renders the calendar in place; `inline="false"` — or `icon-only` / `allow-input` — renders an input field instead.
+
+A range is written as JSON, `value='{"start":"2026-06-01","end":"2026-06-30"}'`, or set through the `.value` property. Custom `labels` are set through the `.labels` property. See `examples/demo.html` for a full showcase.
 
 **No build tool?** Use the standalone global build with a classic `<script>` (works over `file://`):
 
@@ -177,13 +179,14 @@ Every option works as a prop (Vue/React/Svelte/Angular) and as a `DatePicker` co
 | `calendar` | `'gregorian' \| 'hebrew'` | `'hebrew'` | Default/primary calendar tab. |
 | `mode` | `'single' \| 'range'` | `'single'` | Single date or a start–end range (two calendars). |
 | `precision` | `'day' \| 'month' \| 'year'` | `'day'` | `'month'` shows only the month grid (pick whole months); `'year'` shows only the year grid (pick whole years). |
-| `inline` | `boolean` | `true` (component) | Render inline, or as a popup. |
-| `value` | `string \| { start, end } \| null` | `null` | Initial value. ISO `"YYYY-MM-DD"`; object in range mode. |
-| `min` / `max` | `string \| null` | `null` | Earliest / latest selectable date (ISO). |
+| `inline` | `boolean` | `false` (Web Component: `true`) | Render the calendar in place, or an input field that opens it as a popup. |
+| `disabled` | `boolean` | `false` | Show the value without letting it be changed. Can be switched at any time. |
+| `value` | `string \| { start, end } \| null` | `null` | Initial value. ISO `"YYYY-MM-DD"`, with an optional time (`T` or a space); a `Z` / `+03:00` value is shown in local time. Object in range mode. |
+| `min` / `max` | `string \| null` | `null` | Earliest / latest selectable date (ISO) — for clicking, the keyboard, typing, pasting, “Today” and the presets alike. |
 | `highlightShabbat` | `boolean` | `true` | Tint Saturdays. |
 | `highlightHolidays` | `boolean` | `true` | Mark religious holidays + show tooltips. |
 | `showParasha` | `boolean` | `true` | Show the weekly Torah portion on Shabbat. |
-| `outsideDays` | `boolean` | `false` | Show the previous/next month's days in the grid (greyed, still selectable). |
+| `outsideDays` | `boolean` | `true` | Show the previous/next month's days in the grid (greyed, still selectable). |
 | `showTooltips` | `boolean` | `true` | Show keyboard-shortcut tooltips on controls. |
 | `diaspora` | `boolean` | `false` | Diaspora (chutz la'aretz) custom: 2-day Yom Tov + Diaspora parashot. |
 | `displayCalendar` | `'hebrew' \| 'gregorian'` | `'hebrew'` | Calendar shown in the input after selection (popup/input modes). |
@@ -191,7 +194,8 @@ Every option works as a prop (Vue/React/Svelte/Angular) and as a `DatePicker` co
 | `seconds` | `boolean` | `false` | Also pick seconds (`"YYYY-MM-DDTHH:mm:ss"`). Requires `time`. |
 | `timeFormat` | `'12' \| '24'` | `'24'` | 12- or 24-hour clock. |
 | `timeStyle` | `'native' \| 'dropdown' \| 'stepper' \| 'clock'` | `'dropdown'` | `native` = the device/OS time picker; `dropdown` = select menus; `stepper` = up/down steppers; `clock` = analog clock dial. (`normal`→dropdown, `mobile`→clock still accepted.) |
-| `lang` | `'he' \| 'en'` | `'he'` | UI language (label preset + default locale); `labels` still override. |
+| `lang` | `'he' \| 'en' \| 'auto'` | `'he'` | UI language: labels, month names and direction; `labels` still override. `'auto'` follows the page — the nearest `lang` attribute, then `<html lang>`, else Hebrew — and keeps following when it changes. |
+| `locale` | `string` | by `lang` | Locale of the month names and the previews (`'he-IL'`, `'en-US'`, `'fr'`…). |
 | `rounded` | `boolean` | `false` | Circular day cells instead of square. |
 | `headerBorder` | `boolean` | `true` | Draw a border around the header nav arrows and month/year pills. Set `false` for a borderless header (nothing else changes). |
 | `primaryColor` | `string` | — | Accent color for the confirm button & selected day (any CSS color). |
@@ -202,7 +206,10 @@ Every option works as a prop (Vue/React/Svelte/Angular) and as a `DatePicker` co
 | `presets` | `boolean \| RangePreset[]` | `false` | Range mode: quick-range sidebar (today, yesterday, last 7/30 days, this/last month, this/last year + custom). "This month" / "last month/year" are full Hebrew/civil spans (on the Hebrew tab: 1 Tishrei → 29 Elul); "this year" is a rolling window — same day one year back → today. Pass an array of `{ label, range }` to customize. |
 | `iconOnly` | `boolean` | `false` | Input mode: render just a calendar-icon button instead of a text field (a trigger, no visible/typed value). |
 | `allowInput` | `boolean` | `true` | Input mode: allow free date typing in the field (only ever applies to a Gregorian day, single). When on, clicking the field opens the picker with the caret ready and keeps the field visible; `false` = click-to-open only. |
+| `openOnInputClick` | `boolean` | `true` | Input mode, Gregorian display: `false` = only the calendar icon opens the picker. |
 | `labels` | `Partial<PickerLabels>` | — | Override any visible text (see below). |
+
+The core `DatePicker` / `DateInput` classes also take `onSelect(result)`, `onClose(reason)` — `'select'`, `'escape'`, `'tab'`, `'outside'` or `'api'` — and `appendTo` (where the popup is added; by default the page, or the dialog the field is in). At runtime: `setValue()`, `setLang()`, `setTheme()`, `setDisabled()`, `close()`, `destroy()`.
 
 **Events / binding**
 
@@ -244,12 +251,15 @@ for Hebrew).
 | --- | --- | --- | --- |
 | `← / →` | ± 1 day | ± 1 month | ± 1 year |
 | `↑ / ↓` | ± 1 week | ± 1 row | ± 1 row |
-| `PageUp` / `PageDown` | ± 1 month | ± 1 year | ± 24-year block |
+| `PageUp` / `PageDown` | ± 1 month (with `Shift`: ± 1 year) | ± 1 year | ± 20-year block |
 | `Home` / `End` | first / last of month | Jan / Dec (Tishri / Elul) | block edges |
-| `Enter` | confirm selection | | |
+| `Enter` | pick the marked day | pick the month | pick the year |
 | `Esc` | close popup | | |
+| `Tab` | next control; after the last one the popup closes and focus moves to the next field | | |
 
-> Layout is **RTL**, so `→` moves to the *previous* day and `←` to the *next* — matching the visual direction.
+> The arrows follow what you see: in Hebrew (**RTL**) `→` is the *previous* day and `←` the *next* one; in English (LTR) it is the other way around.
+
+In a field: `Tab` into it shows the calendar and keeps the focus on the field; `↓` moves into the calendar. A Gregorian day field can be typed in (`DD/MM/YYYY`, plus `HH:mm` with `time`); any field accepts a pasted Gregorian date, and a range field a pasted pair of dates.
 
 Hover any navigation arrow, month pill or year pill to see a tooltip naming the target (e.g. *"Next month — ניסן (PgDn)"*).
 
@@ -291,7 +301,9 @@ export default defineNuxtPlugin(() => {
 
 ### Overridable labels
 
-`gregorianTab`, `hebrewTab`, `today`, `clear`, `confirm`, `rangeStart`, `rangeEnd`, `pickMonth`, `pickYear`, `prevMonth`, `nextMonth`, `prevYear`, `nextYear`, `hebrewPreview`, `gregorianPreview`, `weekdays` (array of 7, Sunday-first).
+`gregorianTab`, `hebrewTab`, `today`, `clear`, `confirm`, `rangeStart`, `rangeEnd`, `pickMonth`, `pickYear`, `prevMonth`, `nextMonth`, `prevYear`, `nextYear`, `jumpPrevYear`, `jumpNextYear`, `hebrewPreview`, `gregorianPreview`, `openPicker` (accessible name of the icon button), `presetToday`, `presetYesterday`, `presetLast7Days`, `presetLast30Days`, `presetThisMonth`, `presetLastMonth`, `presetThisYear`, `presetLastYear`, `presetCustom`, `weekdays` (array of 7, Sunday-first).
+
+Global labels belong to the global `lang`; a picker in the other language keeps its own.
 
 ---
 
@@ -352,7 +364,7 @@ getParasha(new Date('2026-06-13'));    // weekly portion for that Shabbat (or nu
 
 ## A note on accuracy
 
-The Hebrew calendar is computed from the platform `Intl` Hebrew calendar, so conversions match the host environment's Unicode data. Holiday and Parashat logic defaults to the **Eretz Yisrael** custom (single-day Yom Tov; Shmini Atzeret = Simchat Torah on 22 Tishri). Set `diaspora: true` for the two-day Yom Tov / Diaspora parashot cycle. The package ships with a test suite (`npm test`) that verifies round-trip conversions, leap-year handling and Parashat assignment across many years.
+The Hebrew calendar is computed from the platform `Intl` Hebrew calendar, so conversions match the host environment's Unicode data. Holiday and Parashat logic defaults to the **Eretz Yisrael** custom (single-day Yom Tov; Shmini Atzeret = Simchat Torah on 22 Tishri). Set `diaspora: true` for the two-day Yom Tov / Diaspora parashot cycle. The package ships with a test suite (`npm test`) that verifies round-trip conversions, leap-year handling, and the joined parashot of 5780–5830 against [hebcal](https://www.hebcal.com/), in both customs.
 
 ## License
 

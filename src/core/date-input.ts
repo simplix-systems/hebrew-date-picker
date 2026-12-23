@@ -1,17 +1,35 @@
-// date-input.ts — a complete, framework-agnostic input field that opens the
-// DatePicker as a popup. Renders: a calendar icon, the formatted value, a clear
-// (×) button, and — for a Gregorian day in single mode — inline typing with a
-// masked DD/MM/YYYY (forced dir="ltr" so the mask reads correctly inside an RTL
-// page). All framework wrappers mount this in "input" mode.
+// date-input.ts — the input-field layer: opens the DatePicker as a popup, shows
+// the formatted value, and — for a Gregorian day in single mode — lets the user
+// type into a masked DD/MM/YYYY[ HH:mm[:ss]] field.
+//
+//   mount(host)      builds the field (icon + input + clear button) itself; all
+//                    framework wrappers use it in "input" mode.
+//   attach(elements) drives a field that already exists in the page (the
+//                    Filament plugin renders Filament's own input).
 import { DatePicker } from './picker';
-import { parseISO, toISO } from './dates';
+import { isPickable, snapToPrecision } from './calendar-view';
+import { parseISO, makeISO, compareISO, splitDateTime } from './dates';
 import { hebFullString, hebMonthYearLabel, hebYearGematriaFull, gregToHebParts } from './hebrew';
-import { getGlobalConfig } from './config';
-import type { PickerOptions, PickerResult, ISODate } from './types';
+import { getGlobalConfig, resolveLang, resolveLabels, resolveLocale, watchPageLang } from './config';
+import type { CalendarType, GlobalConfig, PickerOptions, PickerResult, Precision, ISODate } from './types';
+
+type Value = NonNullable<PickerOptions['value']> | null;
 
 export interface DateInputOptions extends PickerOptions {
   /** Placeholder shown when empty. */
   placeholder?: string;
+}
+
+/** Existing elements for DateInput.attach(). */
+export interface DateInputElements {
+  /** The box the popup lines up with; clicks inside it never close the popup. */
+  anchor: HTMLElement;
+  /** The text field (absent in icon-only mode). */
+  input?: HTMLInputElement | null;
+  /** Click target that toggles the popup (the calendar icon / icon button). */
+  trigger?: Element | null;
+  /** Clear (×) button; gets the class `is-shown` while there is a value. */
+  clear?: HTMLElement | null;
 }
 
 const CAL_ICON =
@@ -19,45 +37,111 @@ const CAL_ICON =
 
 const p2 = (n: number): string => String(n).padStart(2, '0');
 
-// Masked DD/MM/YYYY (no underscores): auto-insert "/" and clamp day 1–31 / month 1–12.
-function maskDate(text: string): string {
-  const dg = String(text).replace(/\D/g, '').slice(0, 8);
-  let day = dg.slice(0, 2), mon = dg.slice(2, 4);
-  const yr = dg.slice(4, 8);
-  if (day.length === 2) day = p2(Math.min(31, Math.max(1, +day)));
-  if (mon.length === 2) mon = p2(Math.min(12, Math.max(1, +mon)));
-  let s = day;
-  if (dg.length >= 2) s += '/' + mon;
-  if (dg.length >= 4) s += '/' + yr;
-  return s;
+const NAV_KEYS = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End'];
+
+// ===== Typed text =====
+
+/** The fields of DD/MM/YYYY HH:mm:ss: digits, allowed values, separator after. */
+const FIELDS = [
+  { len: 2, min: 1, max: 31, sep: '/' },
+  { len: 2, min: 1, max: 12, sep: '/' },
+  { len: 4, min: 0, max: 9999, sep: ' ' },
+  { len: 2, min: 0, max: 23, sep: ':' },
+  { len: 2, min: 0, max: 59, sep: ':' },
+  { len: 2, min: 0, max: 59, sep: '' }
+];
+
+/**
+ * Mask typed text as DD/MM/YYYY, followed by HH:mm[:ss] when `fields` is 5 / 6:
+ * separators are added while typing and a complete out-of-range field is clamped.
+ * Existing separators keep the digits in their own field, so replacing the day of
+ * "10/06/2026" never shifts digits into the month.
+ */
+export function maskDate(text: string, fields = 3): string {
+  const clean = text.replace(/[^\d/.\-:\s]/g, '');
+  if (!/\d/.test(clean)) return '';
+  const parts = clean.split(/\D+/);
+  let out = '';
+  for (let i = 0; i < parts.length && i < fields; i++) {
+    const { len, min, max, sep } = FIELDS[i];
+    let part = parts[i];
+    const isLast = i === parts.length - 1;
+    if (part.length > len) {
+      if (isLast) parts.push(part.slice(len)); // typed on: flows into the next field
+      part = part.slice(0, len);
+    } else if (part && part.length < len && i === parts.length - 2 && !parts[i + 1]) {
+      part = part.padStart(len, '0'); // a separator typed after "1" completes "01"
+    }
+    if (part.length === len) part = String(Math.min(max, Math.max(min, +part))).padStart(len, '0');
+    out += part;
+    const more = i < parts.length - 1;
+    const autoSep = part.length === len && sep !== ' ';
+    if (i < fields - 1 && (more || autoSep)) out += sep;
+  }
+  return out;
 }
 
-function parseTyped(text: string): ISODate | '' {
-  const m = String(text).match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
-  if (!m) return '';
-  const d = new Date(+m[3], +m[2] - 1, +m[1]);
-  return d.getDate() === +m[1] && d.getMonth() === +m[2] - 1 ? toISO(d) : '';
+const TIME = '(?:[T\\s,]+(\\d{1,2}):(\\d{2})(?::(\\d{2}))?)?';
+const DMY = new RegExp(`^(\\d{1,2})[/.\\-](\\d{1,2})[/.\\-](\\d{4})${TIME}$`);
+
+/** Parse "D/M/YYYY[ HH:mm[:ss]]" (also with . or -) or an ISO date / datetime. */
+export function parseDateText(text: string): { date: ISODate; time: string } | null {
+  const s = text.trim();
+  const m = s.match(DMY);
+  if (!m) {
+    const iso = splitDateTime(s);
+    return iso.date ? iso : null;
+  }
+  const date = makeISO(+m[3], +m[2], +m[1]);
+  if (!date || +(m[4] || 0) > 23 || +(m[5] || 0) > 59 || +(m[6] || 0) > 59) return null;
+  return { date, time: m[4] ? `${m[4].padStart(2, '0')}:${m[5]}:${m[6] || '00'}` : '' };
 }
 
-// Flexible parse for PASTED Gregorian text: DD/MM/YYYY, D.M.YYYY, YYYY-MM-DD…
-function parseGregFlexible(text: string): ISODate | '' {
-  text = String(text).trim();
-  let m = text.match(/^(\d{1,2})[/.\-](\d{1,2})[/.\-](\d{4})$/);
-  if (m) { const d = new Date(+m[3], +m[2] - 1, +m[1]); if (d.getDate() === +m[1] && d.getMonth() === +m[2] - 1) return toISO(d); }
-  m = text.match(/^(\d{4})[/.\-](\d{1,2})[/.\-](\d{1,2})$/);
-  if (m) { const d = new Date(+m[1], +m[2] - 1, +m[3]); if (d.getMonth() === +m[2] - 1 && d.getDate() === +m[3]) return toISO(d); }
-  return '';
+export interface FormatOptions {
+  calendar: CalendarType;
+  precision?: Precision;
+  /** Append the time part (HH:mm, or HH:mm:ss with `seconds`). */
+  time?: boolean;
+  seconds?: boolean;
+  /** Locale of the Hebrew month names. */
+  locale?: string;
+}
+
+/** A value as the input field shows it: DD/MM/YYYY or the full Hebrew date, less
+ * detail at month / year precision, "start – end" for a range, '' when empty. */
+export function formatValue(value: Value | undefined, opt: FormatOptions): string {
+  if (!value) return '';
+  if (typeof value === 'object') {
+    if (!value.start && !value.end) return '';
+    return `${formatValue(value.start, opt)} – ${formatValue(value.end, opt)}`;
+  }
+  const { date, time } = splitDateTime(value);
+  const d = parseISO(date);
+  if (!d) return '';
+  const hebrew = opt.calendar === 'hebrew';
+  const year = String(d.getFullYear()).padStart(4, '0');
+  if (opt.precision === 'year') return hebrew ? hebYearGematriaFull(gregToHebParts(d).year) : year;
+  if (opt.precision === 'month') {
+    return hebrew ? hebMonthYearLabel(d, opt.locale) : `${p2(d.getMonth() + 1)}/${year}`;
+  }
+  const day = hebrew ? hebFullString(d, opt.locale) : `${p2(d.getDate())}/${p2(d.getMonth() + 1)}/${year}`;
+  return opt.time && time ? `${day} ${time.slice(0, opt.seconds ? 8 : 5)}` : day;
+}
+
+/** Every date in a longer text, e.g. both ends of "10/06/2026 – 20/06/2026". */
+function findDates(text: string): Array<{ date: ISODate; time: string }> {
+  const one = /(?:\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[/.\-]\d{1,2}[/.\-]\d{4})(?:[T ]\d{1,2}:\d{2}(?::\d{2})?)?/g;
+  return (text.match(one) || []).map(parseDateText).filter((d): d is { date: ISODate; time: string } => !!d);
 }
 
 export class DateInput {
   private opt: DateInputOptions;
-  private value: PickerOptions['value'];
-  private wrap!: HTMLElement;
-  private input!: HTMLInputElement;
-  private clearBtn!: HTMLButtonElement;
-  private iconBtn: HTMLButtonElement | null = null;
+  private value: Value;
+  private els: DateInputElements | null = null;
+  /** The element mount() created (attach() leaves the page's elements alone). */
+  private built: HTMLElement | null = null;
   private picker: DatePicker | null = null;
-  private isOpen = false;
+  private disposers: Array<() => void> = [];
   private readonly isRange: boolean;
   private readonly editable: boolean;
   private readonly openByInputClick: boolean;
@@ -68,99 +152,182 @@ export class DateInput {
     this.value = opt.value ?? null;
     this.isRange = opt.mode === 'range';
     this.iconOnly = opt.iconOnly === true;
-    const gregDisplay = (opt.displayCalendar ?? getGlobalConfig().displayCalendar) === 'gregorian';
+    const gregDisplay = this.setting('displayCalendar') === 'gregorian';
     // Free typing works only for a Gregorian day in single mode, and only when
     // allowInput isn't disabled. Never typeable in icon-only mode (no field).
     this.editable =
       !this.iconOnly &&
       opt.allowInput !== false &&
       gregDisplay &&
-      (opt.precision ?? 'day') === 'day' &&
+      this.precision === 'day' &&
       !this.isRange;
     // openOnInputClick honored only for a Gregorian display (Hebrew always opens).
     this.openByInputClick = !gregDisplay || opt.openOnInputClick !== false;
   }
 
+  /** Build the field inside `host`. */
   mount(host: HTMLElement): this {
-    if (this.iconOnly) return this.mountIconOnly(host);
     const wrap = document.createElement('span');
-    wrap.className = 'hdp-field';
-    wrap.innerHTML =
-      CAL_ICON +
-      '<input class="hdp-input" type="text" inputmode="numeric" />' +
-      '<button class="hdp-clear" type="button" tabindex="-1" aria-label="clear">×</button>';
-    const icon = wrap.querySelector('.hdp-cal-icon') as SVGElement;
-    this.input = wrap.querySelector('.hdp-input') as HTMLInputElement;
-    this.clearBtn = wrap.querySelector('.hdp-clear') as HTMLButtonElement;
-
-    this.input.readOnly = false; // never readonly, so paste works
-    this.input.placeholder = this.opt.placeholder ?? '';
-    if (this.editable) this.input.dir = 'ltr'; // DD/MM/YYYY reads L-to-R even in RTL
-
-    icon.addEventListener('click', (e) => { e.stopPropagation(); this.open(); });
-    if (this.openByInputClick) {
-      this.input.addEventListener('click', () => this.open());
-      this.input.addEventListener('focus', () => this.open());
+    this.built = wrap;
+    if (this.iconOnly) {
+      // Just a calendar-icon button — no text field, no visible/typed value.
+      wrap.className = 'hdp-field hdp-field-icononly';
+      wrap.innerHTML = `<button class="hdp-icon-btn" type="button">${CAL_ICON}</button>`;
+    } else {
+      wrap.className = 'hdp-field';
+      wrap.innerHTML =
+        CAL_ICON +
+        '<input class="hdp-input" type="text" />' +
+        '<button class="hdp-clear" type="button" tabindex="-1">×</button>';
     }
-    this.input.addEventListener('paste', (e) => {
-      const txt = (e.clipboardData || (window as unknown as { clipboardData?: DataTransfer }).clipboardData)?.getData('text') || '';
-      const iso = parseGregFlexible(txt);
-      if (iso) { e.preventDefault(); this.commit(iso); if (this.picker) this.picker.setValue(iso); }
+    host.appendChild(wrap);
+    // The host reports its own `change`; the inner field's native one must not
+    // bubble out next to it (Angular's (change), the Web Component's listener).
+    this.on(wrap, 'change', (e) => e.stopPropagation());
+    return this.attach({
+      anchor: wrap,
+      input: wrap.querySelector<HTMLInputElement>('.hdp-input'),
+      trigger: wrap.querySelector('.hdp-icon-btn, .hdp-cal-icon'),
+      clear: wrap.querySelector<HTMLElement>('.hdp-clear')
+    });
+  }
+
+  /** Drive a field whose elements already exist in the page. */
+  attach(els: DateInputElements): this {
+    this.els = els;
+    const { input, trigger, clear } = els;
+
+    if (trigger) {
+      this.on(trigger, 'click', (e) => {
+        e.stopPropagation();
+        if (this.picker) this.close();
+        else this.openAndFocus();
+      });
+    }
+    if (clear) {
+      // Keep focus where it is instead of losing it with the button.
+      this.on(clear, 'mousedown', (e) => e.preventDefault());
+      this.on(clear, 'click', (e) => {
+        e.stopPropagation();
+        this.commit(null);
+        this.close();
+      });
+    }
+    if (input) this.attachInput(input);
+    if ((this.opt.lang ?? getGlobalConfig().lang) === 'auto') {
+      this.disposers.push(watchPageLang(() => this.refresh()));
+    }
+    this.applyDisabled();
+    this.refresh();
+    return this;
+  }
+
+  private attachInput(input: HTMLInputElement): void {
+    if (this.opt.placeholder !== undefined) input.placeholder = this.opt.placeholder;
+    input.autocomplete = 'off';
+    input.setAttribute('aria-haspopup', 'dialog');
+    // Never readonly, so paste works. Without typing there is nothing to use an
+    // on-screen keyboard for.
+    input.inputMode = this.editable ? 'numeric' : 'none';
+    if (this.editable) input.dir = 'ltr'; // DD/MM/YYYY reads L-to-R even in RTL
+
+    if (this.openByInputClick) {
+      // Reaching the field with Tab shows the calendar but leaves focus on the
+      // field, so the next Tab simply goes on to the next one. A click (which
+      // follows its own focus event) also moves focus into the grid.
+      this.on(input, 'focus', () => this.open());
+      this.on(input, 'click', () => (this.editable ? this.open() : this.openAndFocus()));
+    }
+    this.on(input, 'paste', (e) => {
+      const pasted = this.parsePasted((e as ClipboardEvent).clipboardData?.getData('text') || '');
+      if (!pasted) return; // typeable: goes through the mask; otherwise: blocked below
+      e.preventDefault();
+      this.commit(pasted);
     });
     if (this.editable) {
-      this.input.addEventListener('input', () => this.onType());
-      this.input.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') { e.preventDefault(); const iso = parseTyped(maskDate(this.input.value)); if (iso) { this.commit(iso); this.refresh(); this.close(); } }
+      this.on(input, 'input', (e) => this.onType(((e as InputEvent).inputType || '').startsWith('delete')));
+      this.on(input, 'blur', () => this.settleText());
+      this.on(input, 'keydown', (e) => {
+        const key = (e as KeyboardEvent).key;
+        if (key === 'Enter') {
+          e.preventDefault();
+          this.settleText();
+          this.close();
+        } else if (key === 'ArrowDown') {
+          e.preventDefault();
+          this.openAndFocus();
+        }
       });
-      this.input.addEventListener('blur', () => setTimeout(() => this.refresh(), 150));
     } else {
-      // block typed characters (keep click / paste / navigation)
-      this.input.addEventListener('keydown', (e) => {
-        if (!e.ctrlKey && !e.metaKey && e.key.length === 1) e.preventDefault();
+      // The text is output only: block every way of editing it.
+      this.on(input, 'beforeinput', (e) => {
+        // "insertLineBreak" is Enter, which submits the form.
+        if ((e as InputEvent).inputType !== 'insertLineBreak') e.preventDefault();
       });
+      this.on(input, 'input', () => this.refresh());
+      this.on(input, 'keydown', (e) => this.onOutputKey(e as KeyboardEvent));
     }
-    this.clearBtn.addEventListener('click', (e) => { e.stopPropagation(); this.commit(null); this.refresh(); this.close(); });
-
-    host.appendChild(wrap);
-    this.wrap = wrap;
-    this.refresh();
-    return this;
   }
 
-  /** Icon-only mode: render just a calendar-icon button that opens the picker —
-   * no text field, no typing, no visible/typed value. */
-  private mountIconOnly(host: HTMLElement): this {
-    const wrap = document.createElement('span');
-    wrap.className = 'hdp-field hdp-field-icononly';
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'hdp-icon-btn';
-    btn.innerHTML = CAL_ICON;
-    btn.setAttribute('aria-label', this.opt.placeholder || 'Open date picker');
-    btn.addEventListener('click', (e) => { e.stopPropagation(); this.open(); });
-    wrap.appendChild(btn);
-    host.appendChild(wrap);
-    this.wrap = wrap;
-    this.iconBtn = btn;
-    this.refresh();
-    return this;
+  private on(el: Element, type: string, fn: (e: Event) => void): void {
+    el.addEventListener(type, fn);
+    this.disposers.push(() => el.removeEventListener(type, fn));
   }
 
-  /** Programmatically set the value (e.g. from a framework model). */
+  /** Programmatically set the value (e.g. from a framework model). Echoing back
+   * the value it already has leaves the field and an open calendar untouched. */
   setValue(v: PickerOptions['value']): void {
-    this.value = v ?? null;
-    if (!(this.editable && document.activeElement === this.input)) this.refresh();
-    this.picker?.setValue(v ?? null);
+    const next = v ?? null;
+    if (JSON.stringify(next) === JSON.stringify(this.value)) return;
+    this.value = next;
+    this.refresh();
+    this.picker?.setValue(next);
   }
 
   getValue(): PickerOptions['value'] {
     return this.value;
   }
 
+  /** Enable / disable the field at runtime. */
+  setDisabled(disabled: boolean): void {
+    this.opt = { ...this.opt, disabled };
+    if (disabled) this.close();
+    this.applyDisabled();
+    this.refresh();
+  }
+
   destroy(): void {
     this.picker?.destroy();
     this.picker = null;
-    this.wrap?.remove();
+    this.disposers.forEach((d) => d());
+    this.disposers = [];
+    this.built?.remove();
+    this.built = null;
+    this.els = null;
+  }
+
+  /** Open the calendar popup (focus stays where it is). */
+  open(): void {
+    if (this.picker || !this.els || this.opt.disabled) return;
+    const picker = new DatePicker({
+      ...this.opt,
+      inline: false,
+      value: this.value,
+      autoFocus: false,
+      // Typeable field: keep the input itself in view.
+      keepAnchorVisible: this.editable,
+      onClose: (reason) => {
+        this.picker = null;
+        this.opt.onClose?.(reason);
+      },
+      onSelect: (r: PickerResult) => {
+        this.value = 'iso' in r ? r.iso : { start: r.start, end: r.end };
+        this.refresh();
+        this.opt.onSelect?.(r);
+      }
+    });
+    picker.open(this.els.anchor);
+    if (picker.opened) this.picker = picker;
   }
 
   close(): void {
@@ -168,54 +335,130 @@ export class DateInput {
   }
 
   // ---- internals ----
-  private onType(): void {
-    const caret = this.input.selectionStart ?? this.input.value.length;
-    const before = this.input.value;
-    const masked = maskDate(before);
-    if (masked !== before) {
-      const digitsBefore = before.slice(0, caret).replace(/\D/g, '').length;
-      this.input.value = masked;
-      let idx = 0, seen = 0;
-      while (idx < masked.length && seen < digitsBefore) { if (/\d/.test(masked[idx])) seen++; idx++; }
-      try { this.input.setSelectionRange(idx, idx); } catch { /* noop */ }
-    }
-    this.clearBtn.classList.toggle('is-shown', !!this.input.value);
-    const iso = parseTyped(this.input.value);
-    if (iso) { this.commit(iso); if (this.picker) this.picker.setValue(iso); else this.open(); }
+
+  private openAndFocus(): void {
+    this.open();
+    this.picker?.focus();
   }
 
-  private commit(v: PickerOptions['value']): void {
-    this.value = v;
-    if (this.opt.onSelect) this.opt.onSelect(this.result());
+  /** An option that also has a global default. */
+  private setting<K extends keyof GlobalConfig & keyof PickerOptions>(key: K): GlobalConfig[K] {
+    return (this.opt[key] as GlobalConfig[K] | undefined) ?? getGlobalConfig()[key];
+  }
+
+  private get precision() {
+    return this.opt.precision ?? 'day';
+  }
+
+  private applyDisabled(): void {
+    const off = !!this.opt.disabled;
+    const { input, trigger } = this.els ?? {};
+    if (input) input.disabled = off;
+    trigger?.toggleAttribute('disabled', off);
+    this.built?.classList.toggle('is-disabled', off);
+  }
+
+  /** Keys on a non-typeable field: drive the calendar, never edit the text. */
+  private onOutputKey(e: KeyboardEvent): void {
+    if (e.ctrlKey || e.metaKey) return; // copy / paste / browser shortcuts
+    if (NAV_KEYS.includes(e.key)) {
+      e.preventDefault();
+      if (this.picker) this.picker.pressKey(e.key, e.shiftKey);
+      else this.openAndFocus();
+    } else if (e.key === 'Enter') {
+      if (!this.picker) return; // closed: Enter submits the form as usual
+      e.preventDefault();
+      this.picker.pressKey('Enter');
+    } else if (e.key === ' ') {
+      e.preventDefault();
+      this.openAndFocus();
+    } else if (e.key.length === 1 || e.key === 'Backspace' || e.key === 'Delete') {
+      e.preventDefault();
+    }
+  }
+
+  private onType(deleting: boolean): void {
+    const input = this.els!.input!;
+    // While deleting, leave the text exactly as the user made it — re-adding a
+    // separator would make it impossible to erase.
+    if (!deleting) {
+      const before = input.value;
+      const caret = input.selectionStart ?? before.length;
+      const fields = this.setting('time') ? (this.setting('seconds') ? 6 : 5) : 3;
+      const masked = maskDate(before, fields);
+      if (masked !== before) {
+        input.value = masked;
+        // Keep the caret after the same digit; at the end, step over a new separator.
+        let at = masked.length;
+        if (/\d/.test(before.slice(caret))) {
+          let digits = before.slice(0, caret).replace(/\D/g, '').length;
+          for (at = 0; at < masked.length && digits > 0; at++) if (/\d/.test(masked[at])) digits--;
+        }
+        input.setSelectionRange(at, at);
+      }
+    }
+    this.els!.clear?.classList.toggle('is-shown', !!input.value);
+    // Commit as soon as the text is a complete date (blur / Enter also accept
+    // unpadded days and an emptied field).
+    const complete = /^\d{2}\/\d{2}\/\d{4}( \d{2}:\d{2}(:\d{2})?)?$/.test(input.value);
+    const typed = complete ? this.parseOne(input.value) : null;
+    this.markInvalid(complete && !typed);
+    if (typed) this.commit(typed, false);
+  }
+
+  /** The user is done with the text: take it over, or restore the value's text. */
+  private settleText(): void {
+    const text = this.els!.input!.value;
+    if (text === this.text()) return;
+    const typed = text.trim() ? this.parseOne(text) : null;
+    if (typed || !text.trim()) this.commit(typed);
+    else this.refresh();
+  }
+
+  /** Text → a value this field accepts (exists, inside [min, max]), or null. */
+  private parseOne(text: string): ISODate | null {
+    const parsed = parseDateText(text);
+    return parsed && this.accept(parsed, typeof this.value === 'string' ? this.value : '');
+  }
+
+  private parsePasted(text: string): Value {
+    if (!this.isRange) return this.parseOne(text);
+    const found = findDates(text);
+    if (found.length !== 2) return null; // a single date says nothing about a range
+    const now = this.value && typeof this.value === 'object' ? this.value : { start: '', end: '' };
+    const [a, b] = [this.accept(found[0], now.start), this.accept(found[1], now.end)];
+    if (!a || !b) return null;
+    return compareISO(a, b) <= 0 ? { start: a, end: b } : { start: b, end: a };
+  }
+
+  private accept(parsed: { date: ISODate; time: string }, current: string): ISODate | null {
+    const type = this.setting('calendar');
+    const precision = this.precision;
+    if (!isPickable(parsed.date, { precision, type, min: this.opt.min, max: this.opt.max })) return null;
+    const date = snapToPrecision(parsed.date, precision, type);
+    if (!this.setting('time')) return date;
+    // Text without a time changes the day only.
+    const time = parsed.time || splitDateTime(current).time || '00:00:00';
+    return `${date}T${time.slice(0, this.setting('seconds') ? 8 : 5)}`;
+  }
+
+  /** Take over a value chosen in the field itself, and report it if it is new. */
+  private commit(v: Value, rewriteText = true): void {
+    const changed = JSON.stringify(v || null) !== JSON.stringify(this.value || null);
+    if (changed) this.value = v;
+    if (rewriteText) this.refresh();
+    if (!changed) return;
+    this.picker?.setValue(v);
+    this.opt.onSelect?.(this.result());
   }
 
   private result(): PickerResult {
+    const type = this.setting('calendar');
     if (this.isRange) {
-      const r = (this.value && typeof this.value === 'object') ? this.value : { start: '', end: '' };
-      return { start: r.start, end: r.end, type: (this.opt.calendar ?? getGlobalConfig().calendar) };
+      const { start, end } = this.value && typeof this.value === 'object' ? this.value : { start: '', end: '' };
+      return { start, end, type };
     }
-    return { iso: (typeof this.value === 'string' ? this.value : ''), type: (this.opt.calendar ?? getGlobalConfig().calendar) };
-  }
-
-  private open(): void {
-    if (this.isOpen) return;
-    const anchor = this.iconOnly ? (this.iconBtn as HTMLElement) : this.input;
-    this.picker = new DatePicker({
-      ...this.opt,
-      inline: false,
-      value: this.value ?? null,
-      // Typeable field: keep the caret in the input (don't focus the grid) and
-      // keep the input visible (panel sits fully above/below it, may overflow).
-      autoFocus: !this.editable,
-      keepAnchorVisible: this.editable,
-      onClose: () => { this.isOpen = false; },
-      onSelect: (r: PickerResult) => {
-        this.value = 'iso' in r ? r.iso : { start: r.start, end: r.end };
-        if (this.opt.onSelect) this.opt.onSelect(r);
-        if (!(this.editable && document.activeElement === this.input)) this.refresh();
-      }
-    }).open(anchor);
-    this.isOpen = true;
+    return { iso: typeof this.value === 'string' ? this.value : '', type };
   }
 
   private hasValue(): boolean {
@@ -223,41 +466,46 @@ export class DateInput {
     return !!this.value;
   }
 
-  private fmtOne(iso: ISODate): string {
-    if (!iso) return '';
-    const d = parseISO(iso.split('T')[0]);
-    if (!d) return '';
-    const cal = this.opt.displayCalendar ?? getGlobalConfig().displayCalendar;
-    const prec = this.opt.precision ?? 'day';
-    const t = this.opt.time && iso.includes('T') ? ' ' + iso.split('T')[1].slice(0, this.opt.seconds ? 8 : 5) : '';
-    if (prec === 'year') return cal === 'hebrew' ? hebYearGematriaFull(gregToHebParts(d).year) : String(d.getFullYear());
-    if (prec === 'month') return cal === 'hebrew' ? hebMonthYearLabel(d) : `${p2(d.getMonth() + 1)}/${d.getFullYear()}`;
-    if (cal === 'hebrew') return hebFullString(d) + t;
-    return `${p2(d.getDate())}/${p2(d.getMonth() + 1)}/${d.getFullYear()}` + t;
+  private uiLang() {
+    return resolveLang(this.setting('lang'), this.els?.anchor);
+  }
+
+  /** The value as shown in the field. */
+  private text(): string {
+    if (!this.hasValue()) return '';
+    return formatValue(this.value, {
+      calendar: this.setting('displayCalendar'),
+      precision: this.precision,
+      time: this.setting('time'),
+      seconds: this.setting('seconds'),
+      locale: resolveLocale(this.uiLang(), this.opt.locale)
+    });
+  }
+
+  private markInvalid(invalid: boolean): void {
+    const input = this.els?.input;
+    if (invalid) input?.setAttribute('aria-invalid', 'true');
+    else input?.removeAttribute('aria-invalid');
   }
 
   private refresh(): void {
-    if (this.iconOnly) {
+    if (!this.els) return;
+    const { input, trigger, clear } = this.els;
+    const text = this.text();
+    const labels = resolveLabels(this.uiLang(), this.opt.labels);
+    if (input) input.value = text;
+    this.markInvalid(false);
+    if (clear) {
+      clear.classList.toggle('is-shown', this.hasValue() && !this.opt.disabled);
+      clear.setAttribute('aria-label', labels.clear);
+    }
+    if (this.iconOnly && trigger) {
       // No field to fill — reflect the value via a tooltip + a "has value" state
       // (so the trigger can pick up an accent when a date is chosen).
-      if (this.iconBtn) {
-        const txt = this.isRange
-          ? (() => {
-              const v = (this.value && typeof this.value === 'object') ? this.value : { start: '', end: '' };
-              return (v.start || v.end) ? `${this.fmtOne(v.start)} – ${this.fmtOne(v.end)}` : '';
-            })()
-          : this.fmtOne(typeof this.value === 'string' ? this.value : '');
-        if (txt) this.iconBtn.title = txt; else this.iconBtn.removeAttribute('title');
-        this.iconBtn.classList.toggle('is-selected', this.hasValue());
-      }
-      return;
+      trigger.setAttribute('aria-label', this.opt.placeholder || labels.openPicker);
+      if (text) trigger.setAttribute('title', text);
+      else trigger.removeAttribute('title');
+      trigger.classList.toggle('is-selected', this.hasValue());
     }
-    if (this.isRange) {
-      const v = (this.value && typeof this.value === 'object') ? this.value : { start: '', end: '' };
-      this.input.value = (v.start || v.end) ? `${this.fmtOne(v.start)} – ${this.fmtOne(v.end)}` : '';
-    } else {
-      this.input.value = this.fmtOne(typeof this.value === 'string' ? this.value : '');
-    }
-    this.clearBtn.classList.toggle('is-shown', this.hasValue());
   }
 }

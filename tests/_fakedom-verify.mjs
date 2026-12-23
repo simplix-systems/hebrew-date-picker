@@ -27,6 +27,8 @@ class El {
   get textContent() { return this._text; }
   setAttribute(k, v) { this.attributes[k] = v; }
   getAttribute(k) { return k in this.attributes ? this.attributes[k] : null; }
+  getRootNode() { return {}; }
+  toggleAttribute(k, on) { if (on) this.attributes[k] = ''; else delete this.attributes[k]; }
   set dir(v) { this.attributes.dir = v; }
   set tabIndex(v) { this.attributes.tabIndex = v; }
   set type(v) { this._type = v; } get type() { return this._type; }
