@@ -41,7 +41,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24' # Trusted Publishing needs npm 11.5.1+
-          registry-url: 'https://registry.npmjs.org'
 
       # Bump on the fresh (clean) checkout, BEFORE install — `npm version`
       # refuses to run once `npm install` has touched package-lock.json.
@@ -70,7 +69,8 @@ jobs:
         if: steps.v.outputs.exists == 'no'
         run: |
           echo "npm $(npm --version)"
-          npm publish --access public
+          # verbose: npm says why when it does not accept the workflow
+          npm publish --access public --loglevel verbose
 
       - name: Notify the Filament plugin to rebuild (optional)
         if: steps.v.outputs.exists == 'no' && env.SYNC_TOKEN != ''
