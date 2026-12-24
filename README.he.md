@@ -169,6 +169,24 @@ input.addEventListener('click', () => {
 });
 ```
 
+שדה מוכן, כמו בעוטפים:
+
+```js
+import { DateInput } from '@simplix-systems/hebrew-date-picker';
+
+// השדה המלא (סמל, ניקוי, הקלדה):
+new DateInput({ name: 'date', onSelect: (r) => console.log(r) })
+  .mount(document.getElementById('field'));
+
+// או חיבור לשדה שכבר קיים בדף:
+new DateInput({ value: '2026-06-16' }).attach({
+  anchor: document.querySelector('.box'),        // החלונית מתיישרת לפיו
+  input: document.querySelector('.box input'),
+  trigger: document.querySelector('.box .icon'), // פותח וסוגר
+  clear: document.querySelector('.box .clear')   // מקבל is-shown כשיש ערך
+});
+```
+
 ---
 
 ## אפשרויות / דגלים
@@ -237,6 +255,11 @@ input.addEventListener('click', () => {
 - "נסגר" נותן את הסיבה: ‏`'select'`, ‏`'escape'`, ‏`'tab'`, ‏`'outside'` או `'api'`.
 
 את `DatePicker` ו-`DateInput` של הליבה אפשר להפעיל בזמן ריצה עם `setValue()`, ‏`setLang()` (`DatePicker`), ‏`setTheme()` (`DatePicker`), ‏`setDisabled()`, ‏`setReadonly()`, ‏`update()`, ‏`close()` ו-`destroy()`. ‏`update({ … })` משנה את `presets`, ‏`disabledDates`, ‏`isDateDisabled`, ‏`appendTo`, ‏`zIndex` ואת מאפייני השדה בלי לסגור חלונית פתוחה. העוטפים עושים זאת לבד.
+
+ל-`DatePicker` יש עוד שתי אפשרויות, לחלונית שנפתחת משדה שלך. ‏`DateInput` והעוטפים קובעים אותן לבד:
+
+- `autoFocus` (ברירת מחדל `true`): הפוקוס עובר ללוח בפתיחה. ‏`false` משאיר את הסמן בשדה.
+- `keepAnchorVisible` (ברירת מחדל `false`): להעדיף פתיחה מתחת לשדה, כך שהוא נשאר גלוי בזמן הקלדה.
 
 ### חסימת ימים
 
@@ -330,6 +353,10 @@ export default defineNuxtPlugin(() => {
 
 ‏`getGlobalConfig()` מחזיר את ההגדרות הנוכחיות; ‏`resetGlobalConfig()` מאפס לברירות המחדל.
 
+**אפשר לקבוע גלובלית:** `calendar`, ‏`displayCalendar`, ‏`lang`, ‏`locale`, ‏`labels`, ‏`size`, ‏`primaryColor`, ‏`rounded`, ‏`headerBorder`, ‏`compact`, ‏`outsideDays`, ‏`diaspora`, ‏`highlightShabbat`, ‏`highlightHolidays`, ‏`showParasha`, ‏`showTooltips`, ‏`time`, ‏`seconds`, ‏`timeFormat`, ‏`timeStyle`, ‏`closeOnSelect`, ‏`rangeBehavior`, ‏`singleDayRange`, ‏`emitPartial`, ‏`zIndex`.
+
+כל השאר (כמו `value`, ‏`mode`, ‏`min` / `max`, ‏`presets`, ‏`theme`) נקבע בכל בורר בנפרד.
+
 ### טקסטים שניתן לדרוס
 
 ‏`gregorianTab`, `hebrewTab`, `today`, `clear`, `confirm`, `rangeStart`, `rangeEnd`, `pickMonth`, `pickYear`, `prevMonth`, `nextMonth`, `prevYear`, `nextYear`, `jumpPrevYear`, `jumpNextYear`, `hebrewPreview`, `gregorianPreview`, `openPicker` (השם הנגיש של כפתור הסמל), `popupTitle` (השם הנגיש של החלונית), `presetToday`, `presetYesterday`, `presetLast7Days`, `presetLast30Days`, `presetThisMonth`, `presetLastMonth`, `presetThisYear`, `presetLastYear`, `presetCustom`, `weekdays` (מערך של 7, ראשון תחילה).
@@ -360,8 +387,13 @@ export default defineNuxtPlugin(() => {
 | `--hdp-shabbat-bg` | רקע יום שבת |
 | `--hdp-holiday` | צבע טקסט/סימון חג |
 | `--hdp-radius` / `--hdp-radius-sm` | עיגול פינות |
+| `--hdp-cell-bg` | רקע של תא רגיל |
+| `--hdp-shadow` | הצל של הבורר |
+| `--hdp-font` | הגופן (ברירת המחדל: הגופן של הדף) |
+| `--hdp-on-primary` | צבע הטקסט על צבע ההדגשה. מחושב לבד לפי `--hdp-primary`, אין צורך להגדיר |
 | `--hdp-z-index` | ה-`z-index` של החלוניות (מגדירים על `:root`; ‏9999 אם לא הוגדר) |
 | `--hdp-row-h` | גובה שורה בלוח הימים (כ-50px ב-`md`); רשת החודשים/השנים נגזרת ממנו כדי שגובה החלון יישאר יציב. |
+| `--hdp-head-extra` | גובה הכותרת של רשת הימים. משנים רק אם שינית את גובה הכותרת, כדי שהגובה יישאר אחיד בין התצוגות |
 
 ---
 
@@ -382,15 +414,41 @@ export default defineNuxtPlugin(() => {
 
 ```ts
 import {
-  gregToHebParts, hebToGreg, getMonthsForYear,
-  hebYearGematria, hebDayGematria,
-  getDayEvents, getParasha, getHoliday
+  parseISO, toISO, gregToHebParts, hebToGreg, hebFullString, formatValue,
+  getDayEvents, getParasha, isLeapYear
 } from '@simplix-systems/hebrew-date-picker';
 
-gregToHebParts(new Date(2026, 5, 16)); // { year: 5786, month: 'Sivan', day: ... }
-hebYearGematria(5786);                 // "תשפ״ו"
-getParasha(new Date('2026-06-13'));    // פרשת השבוע לאותה שבת (או null)
+const day = parseISO('2026-06-16');
+gregToHebParts(day);                    // { year: 5786, month: 'Tamuz', day: 1 }
+hebFullString(day);                     // "א׳ תמוז תשפ״ו"
+getDayEvents(day);                      // [{ name: 'ראש חודש תמוז', type: 'roshchodesh' }]
+getParasha(parseISO('2026-06-13'));     // "קרח" (null כשזו לא שבת)
+toISO(hebToGreg(5787, 'Nisan', 15));    // "2027-04-22"
+isLeapYear(5787);                       // true
+formatValue({ start: '2026-06-01', end: '2026-06-30' }, { calendar: 'gregorian' });
+                                        // "01/06/2026 – 30/06/2026"
 ```
+
+| פונקציה | מה היא נותנת |
+| --- | --- |
+| `parseISO(iso)`, `toISO(date)` | מחרוזת ISO ↔ `Date` מקומי. |
+| `compareISO(a, b)` | השוואת שני תאריכים, למיון. |
+| `splitDateTime(value)` | `{ date, time }` של ערך שמור; ערך עם אזור זמן הופך לשעון המקומי. |
+| `formatValue(value, { calendar, precision, time, seconds, locale })` | הטקסט שהשדה מציג לערך או לטווח. |
+| `resultValue(result)` | הערך עצמו מתוך תוצאה של `onSelect`, ‏`null` אחרי ניקוי. |
+| `gregToHebParts(date)`, `hebToGreg(year, month, day)` | לועזי ↔ עברי. שמות החודשים: `'Tishri'`, `'Heshvan'`, `'Kislev'`, `'Tevet'`, `'Shevat'`, `'Adar'` (`'Adar I'` / `'Adar II'`), `'Nisan'`, `'Iyar'`, `'Sivan'`, `'Tamuz'`, `'Av'`, `'Elul'`. |
+| `hebFullString(date)`, `hebMonthName(date)`, `hebMonthYearLabel(date)` | "א׳ תמוז תשפ״ו", "תמוז", "תמוז תשפ״ו". |
+| `hebDayGematria(day)`, `hebYearGematria(year)`, `hebYearGematriaFull(year)` | "ט״ז", "תשפ״ו", "ה׳תשפ״ו". |
+| `getMonthsForYear(year)`, `buildYear(year)` | חודשי שנה עברית: `{ num, name, firstGreg, days }`. ‏`buildYear` אומר גם אם השנה מעוברת. |
+| `isLeapYear(year)`, `sameHebMonthInYear(year, month)` | שנה מעוברת; אותו חודש בשנה אחרת (אדר ↔ אדר ב׳). |
+| `getHoliday(date, { diaspora })`, `getRoshChodesh(date)` | `{ name, type }` או `null`. |
+| `getParasha(date, { diaspora })` | פרשת השבוע של שבת, או `null`. |
+| `getDayEvents(date, { diaspora })` | כל מה שיש באותו יום, כרשימה. |
+| `gregMonthNames(locale)` | 12 שמות החודשים הלועזיים. |
+| `resolveLang(lang, element)`, `resolveLocale(lang)`, `langPreset(lang)` | השפה ש-`'auto'` נותן, וה-locale והטקסטים של שפה. |
+| `DEFAULT_LABELS`, `DEFAULT_LABELS_EN`, `MIN_DATE`, `MIN_ISO` | הטקסטים המובנים, והיום המוקדם ביותר שנתמך. |
+
+החבילה מייצאת גם את `CalendarView` (לוח של חודש אחד, בלי סרגל הכפתורים) ואת כל הטיפוסים של TypeScript, כמו `PickerOptions`, ‏`PickerResult` ו-`RangePreset`.
 
 ---
 

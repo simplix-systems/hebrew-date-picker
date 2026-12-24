@@ -168,6 +168,24 @@ input.addEventListener('click', () => {
 });
 ```
 
+A ready-made field, as in the wrappers:
+
+```js
+import { DateInput } from '@simplix-systems/hebrew-date-picker';
+
+// The complete field (icon, clear button, typing):
+new DateInput({ name: 'date', onSelect: (r) => console.log(r) })
+  .mount(document.getElementById('field'));
+
+// Or drive a field that is already in the page:
+new DateInput({ value: '2026-06-16' }).attach({
+  anchor: document.querySelector('.box'),        // the popup lines up with it
+  input: document.querySelector('.box input'),
+  trigger: document.querySelector('.box .icon'), // opens and closes
+  clear: document.querySelector('.box .clear')   // gets is-shown while there is a value
+});
+```
+
 ---
 
 ## Options / flags
@@ -236,6 +254,11 @@ Every option works as a prop (Vue/React/Svelte/Angular) and as a `DatePicker` co
 - "Closed" gives the reason: `'select'`, `'escape'`, `'tab'`, `'outside'` or `'api'`.
 
 The core `DatePicker` / `DateInput` can be driven at runtime with `setValue()`, `setLang()` (`DatePicker`), `setTheme()` (`DatePicker`), `setDisabled()`, `setReadonly()`, `update()`, `close()` and `destroy()`. `update({ … })` changes `presets`, `disabledDates`, `isDateDisabled`, `appendTo`, `zIndex` and the field's attributes without closing an open popup. The wrappers do that by themselves.
+
+`DatePicker` has two more options, for a popup you open from a field of your own. `DateInput` and the wrappers set them by themselves:
+
+- `autoFocus` (default `true`): move the focus into the calendar on opening. `false` leaves the caret in the field.
+- `keepAnchorVisible` (default `false`): prefer opening below the field, so it stays in view while typing.
 
 ### Blocking days
 
@@ -330,6 +353,10 @@ export default defineNuxtPlugin(() => {
 
 `getGlobalConfig()` returns the current snapshot; `resetGlobalConfig()` restores library defaults.
 
+**Can be set globally:** `calendar`, `displayCalendar`, `lang`, `locale`, `labels`, `size`, `primaryColor`, `rounded`, `headerBorder`, `compact`, `outsideDays`, `diaspora`, `highlightShabbat`, `highlightHolidays`, `showParasha`, `showTooltips`, `time`, `seconds`, `timeFormat`, `timeStyle`, `closeOnSelect`, `rangeBehavior`, `singleDayRange`, `emitPartial`, `zIndex`.
+
+Everything else (such as `value`, `mode`, `min` / `max`, `presets`, `theme`) is set on each picker.
+
 ### Overridable labels
 
 `gregorianTab`, `hebrewTab`, `today`, `clear`, `confirm`, `rangeStart`, `rangeEnd`, `pickMonth`, `pickYear`, `prevMonth`, `nextMonth`, `prevYear`, `nextYear`, `jumpPrevYear`, `jumpNextYear`, `hebrewPreview`, `gregorianPreview`, `openPicker` (accessible name of the icon button), `popupTitle` (accessible name of the popup), `presetToday`, `presetYesterday`, `presetLast7Days`, `presetLast30Days`, `presetThisMonth`, `presetLastMonth`, `presetThisYear`, `presetLastYear`, `presetCustom`, `weekdays` (array of 7, Sunday-first).
@@ -360,8 +387,13 @@ Override any CSS variable on the `.hdp` root, or add the `hdp-dark` class.
 | `--hdp-shabbat-bg` | Shabbat day background |
 | `--hdp-holiday` | Holiday text/marker color |
 | `--hdp-radius` / `--hdp-radius-sm` | Corner radii |
+| `--hdp-cell-bg` | Background of a regular cell |
+| `--hdp-shadow` | Shadow of the picker |
+| `--hdp-font` | Font (the page's font by default) |
+| `--hdp-on-primary` | Text on the accent color. Worked out from `--hdp-primary`, no need to set it |
 | `--hdp-z-index` | `z-index` of the popups (set it on `:root`; 9999 when unset) |
 | `--hdp-row-h` | Day-grid row height (≈50px at `md`); the months/years grids follow it so the popup keeps a stable height. |
+| `--hdp-head-extra` | Height of the day grid's header. Change it only if you changed that header, so all views keep the same height |
 
 ---
 
@@ -382,15 +414,41 @@ The core exports the calendar primitives, handy for building custom UIs:
 
 ```ts
 import {
-  gregToHebParts, hebToGreg, getMonthsForYear,
-  hebYearGematria, hebDayGematria,
-  getDayEvents, getParasha, getHoliday
+  parseISO, toISO, gregToHebParts, hebToGreg, hebFullString, formatValue,
+  getDayEvents, getParasha, isLeapYear
 } from '@simplix-systems/hebrew-date-picker';
 
-gregToHebParts(new Date(2026, 5, 16)); // { year: 5786, month: 'Sivan', day: ... }
-hebYearGematria(5786);                 // "תשפ״ו"
-getParasha(new Date('2026-06-13'));    // weekly portion for that Shabbat (or null)
+const day = parseISO('2026-06-16');
+gregToHebParts(day);                    // { year: 5786, month: 'Tamuz', day: 1 }
+hebFullString(day);                     // "א׳ תמוז תשפ״ו"
+getDayEvents(day);                      // [{ name: 'ראש חודש תמוז', type: 'roshchodesh' }]
+getParasha(parseISO('2026-06-13'));     // "קרח" (null when it is not a Shabbat)
+toISO(hebToGreg(5787, 'Nisan', 15));    // "2027-04-22"
+isLeapYear(5787);                       // true
+formatValue({ start: '2026-06-01', end: '2026-06-30' }, { calendar: 'gregorian' });
+                                        // "01/06/2026 – 30/06/2026"
 ```
+
+| Function | What it gives |
+| --- | --- |
+| `parseISO(iso)`, `toISO(date)` | ISO string ↔ local `Date`. |
+| `compareISO(a, b)` | Compares two dates, for sorting. |
+| `splitDateTime(value)` | `{ date, time }` of a stored value; a value with a timezone becomes local time. |
+| `formatValue(value, { calendar, precision, time, seconds, locale })` | The text the field shows for a value or a range. |
+| `resultValue(result)` | The plain value of an `onSelect` result, `null` when cleared. |
+| `gregToHebParts(date)`, `hebToGreg(year, month, day)` | Gregorian ↔ Hebrew. Months are named `'Tishri'`, `'Heshvan'`, `'Kislev'`, `'Tevet'`, `'Shevat'`, `'Adar'` (`'Adar I'` / `'Adar II'`), `'Nisan'`, `'Iyar'`, `'Sivan'`, `'Tamuz'`, `'Av'`, `'Elul'`. |
+| `hebFullString(date)`, `hebMonthName(date)`, `hebMonthYearLabel(date)` | "א׳ תמוז תשפ״ו", "תמוז", "תמוז תשפ״ו". |
+| `hebDayGematria(day)`, `hebYearGematria(year)`, `hebYearGematriaFull(year)` | "ט״ז", "תשפ״ו", "ה׳תשפ״ו". |
+| `getMonthsForYear(year)`, `buildYear(year)` | The months of a Hebrew year: `{ num, name, firstGreg, days }`. `buildYear` also says whether it is a leap year. |
+| `isLeapYear(year)`, `sameHebMonthInYear(year, month)` | Hebrew leap year; the same month in another year (Adar ↔ Adar II). |
+| `getHoliday(date, { diaspora })`, `getRoshChodesh(date)` | `{ name, type }` or `null`. |
+| `getParasha(date, { diaspora })` | The weekly portion of a Shabbat, or `null`. |
+| `getDayEvents(date, { diaspora })` | Everything on that day, as a list. |
+| `gregMonthNames(locale)` | The 12 Gregorian month names. |
+| `resolveLang(lang, element)`, `resolveLocale(lang)`, `langPreset(lang)` | The language `'auto'` gives, and the locale and texts of a language. |
+| `DEFAULT_LABELS`, `DEFAULT_LABELS_EN`, `MIN_DATE`, `MIN_ISO` | The built-in texts, and the earliest supported day. |
+
+Also exported: `CalendarView` (a single month calendar, without the button bar) and all the TypeScript types, such as `PickerOptions`, `PickerResult` and `RangePreset`.
 
 ---
 
