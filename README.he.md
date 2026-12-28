@@ -227,6 +227,7 @@ new DateInput({ value: '2026-06-16' }).attach({
 | `closeOnSelect` | `boolean` | `true` | סגירת החלונית הקופצת בעת בחירת יום (מתעלם כש-`time` פעיל — אישור דרך הכפתור). |
 | `rangeBehavior` | `'adjust' \| 'restart'` | `'adjust'` | מצב טווח: מה עושה לחיצה כשהטווח כבר מלא. ‏`'adjust'` מזיז את ההתחלה (בלוח ההתחלה) או את הסוף (בלוח הסוף). ‏`'restart'` מתחיל טווח חדש, והלחיצה הבאה משלימה אותו. |
 | `singleDayRange` | `boolean` | `false` | מצב טווח: סגירה אחרי לחיצה אחת לוקחת את אותו יום כהתחלה וכסוף. בלי זה טווח שלא הושלם נזרק. ‏`Esc` תמיד זורק אותו. |
+| `closeOnAdjust` | `boolean` | כמו `closeOnSelect` | מצב טווח עם `rangeBehavior: 'adjust'`: לסגור את החלונית אחרי לחיצה שהזיזה קצה אחד של טווח מלא. ‏`false` משאיר אותה פתוחה, כך שאפשר להזיז את שני הקצוות לפני אישור. |
 | `emitPartial` | `boolean` | `false` | מצב טווח: לדווח גם על טווח שיש בו רק יום אחד, ‏`{ start, end: '' }`. |
 | `presets` | `boolean \| RangePreset[]` | `false` | מצב טווח: סרגל טווחים מהירים (היום, אתמול, 7/30 הימים האחרונים, החודש/השנה הזו והקודמים + מותאם אישית). "החודש הזה" וכן "החודש/השנה שעברה" הם טווחים מלאים (עברי או לועזי, לפי הלשונית הפעילה — בעברית: א׳ תשרי → כ״ט אלול); "השנה הזו" היא חלון מתגלגל — מאותו יום לפני שנה ועד היום. אפשר להעביר מערך `{ label, range }` להתאמה מלאה. |
 | `iconOnly` | `boolean` | `false` | מצב input: הצגת כפתור סמל-לוח בלבד במקום שדה טקסט (טריגר בלבד, ללא ערך גלוי/מוקלד). |
@@ -260,6 +261,8 @@ new DateInput({ value: '2026-06-16' }).attach({
 
 - `autoFocus` (ברירת מחדל `true`): הפוקוס עובר ללוח בפתיחה. ‏`false` משאיר את הסמן בשדה.
 - `keepAnchorVisible` (ברירת מחדל `false`): להעדיף פתיחה מתחת לשדה, כך שהוא נשאר גלוי בזמן הקלדה.
+
+החלונית נפתחת תמיד בתוך החלון. כשאין מספיק מקום היא מתקצרת ונגללת מבפנים — נפתחת על רשת הימים, והלשוניות והלחצנים נשארים בהישג יד — וכדי להציג את כל הרשת היא עשויה לכסות את השדה. בחירה שסוגרת את החלונית משאירה אותה לרגע על המסך, דוהה, כשהבחירה מסומנת (לא עם `prefers-reduced-motion`).
 
 ### חסימת ימים
 
@@ -313,6 +316,10 @@ const isDateDisabled = (iso) => {
 
 > החצים הולכים לפי מה שרואים: בעברית (**RTL**) ‏`→` הוא היום ה*קודם* ו-`←` היום ה*הבא*; באנגלית (LTR) להפך.
 
+**רשת שנים:** הקלדת שנה עוברת אליה — ארבע ספרות (`2027`; בלוח העברי `5787`) או אותיות (`תשפז`, באלף שמוצג; `התשפז` כולל גם את האלף). `Backspace` מוחק תו. גלגלת העכבר מדפדפת בבלוקים של 20 שנה.
+
+**שעון אנלוגי (`timeStyle: 'clock'`):** לחיצה או גרירה על הלוח בוחרות ערך מדויק. כשהפוקוס על הלוח, `↑ / →` ו-`↓ / ←` משנים ב-1, ‏`PageUp` / `PageDown` ב-5 דקות (6 שעות), `Home` / `End` עוברים לערך הראשון / האחרון, ו-`Enter` עובר מהשעות לדקות. בפקד ‎−/+‎ שמתחת ללוח אפשר גם להקליד מספר.
+
 בשדה: כניסה עם `Tab` מציגה את הלוח ומשאירה את הפוקוס בשדה; `↓` נכנס ללוח. בשדה של יום לועזי אפשר להקליד (`DD/MM/YYYY`, ועם `time` גם `HH:mm`); בכל שדה אפשר להדביק תאריך לועזי, ובשדה טווח — זוג תאריכים.
 
 מעבר עכבר מעל חץ ניווט, גלולת חודש או גלולת שנה מציג טולטיפ עם היעד (למשל *"חודש הבא — ניסן (PgDn)"*).
@@ -359,7 +366,7 @@ export default defineNuxtPlugin(() => {
 
 ### טקסטים שניתן לדרוס
 
-‏`gregorianTab`, `hebrewTab`, `today`, `clear`, `confirm`, `rangeStart`, `rangeEnd`, `pickMonth`, `pickYear`, `prevMonth`, `nextMonth`, `prevYear`, `nextYear`, `jumpPrevYear`, `jumpNextYear`, `hebrewPreview`, `gregorianPreview`, `openPicker` (השם הנגיש של כפתור הסמל), `popupTitle` (השם הנגיש של החלונית), `presetToday`, `presetYesterday`, `presetLast7Days`, `presetLast30Days`, `presetThisMonth`, `presetLastMonth`, `presetThisYear`, `presetLastYear`, `presetCustom`, `weekdays` (מערך של 7, ראשון תחילה).
+‏`gregorianTab`, `hebrewTab`, `today`, `clear`, `confirm`, `rangeStart`, `rangeEnd`, `pickMonth`, `pickYear`, `prevMonth`, `nextMonth`, `prevYear`, `nextYear`, `jumpPrevYear`, `jumpNextYear`, `hebrewPreview`, `gregorianPreview`, `openPicker` (השם הנגיש של כפתור הסמל), `popupTitle` (השם הנגיש של החלונית), `pickTime`, `hour`, `minute`, `second` (הכפתור שגולל חלונית קצרה אל השעה), `presetToday`, `presetYesterday`, `presetLast7Days`, `presetLast30Days`, `presetThisMonth`, `presetLastMonth`, `presetThisYear`, `presetLastYear`, `presetCustom`, `weekdays` (מערך של 7, ראשון תחילה).
 
 תוויות גלובליות שייכות ל-`lang` הגלובלי; בורר בשפה האחרת נשאר עם התוויות שלו.
 
@@ -439,6 +446,7 @@ formatValue({ start: '2026-06-01', end: '2026-06-30' }, { calendar: 'gregorian' 
 | `gregToHebParts(date)`, `hebToGreg(year, month, day)` | לועזי ↔ עברי. שמות החודשים: `'Tishri'`, `'Heshvan'`, `'Kislev'`, `'Tevet'`, `'Shevat'`, `'Adar'` (`'Adar I'` / `'Adar II'`), `'Nisan'`, `'Iyar'`, `'Sivan'`, `'Tamuz'`, `'Av'`, `'Elul'`. |
 | `hebFullString(date)`, `hebMonthName(date)`, `hebMonthYearLabel(date)` | "א׳ תמוז תשפ״ו", "תמוז", "תמוז תשפ״ו". |
 | `hebDayGematria(day)`, `hebYearGematria(year)`, `hebYearGematriaFull(year)` | "ט״ז", "תשפ״ו", "ה׳תשפ״ו". |
+| `parseHebYear(text)` | שנה באותיות ← `{ year, full }`: ‏"תשפ״ז" ← `{ year: 787, full: false }`, ‏"ה׳תשפ״ז" ← `{ year: 5787, full: true }`; ‏`null` כשאין אותיות. |
 | `getMonthsForYear(year)`, `buildYear(year)` | חודשי שנה עברית: `{ num, name, firstGreg, days }`. ‏`buildYear` אומר גם אם השנה מעוברת. |
 | `isLeapYear(year)`, `sameHebMonthInYear(year, month)` | שנה מעוברת; אותו חודש בשנה אחרת (אדר ↔ אדר ב׳). |
 | `getHoliday(date, { diaspora })`, `getRoshChodesh(date)` | `{ name, type }` או `null`. |

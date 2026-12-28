@@ -8,7 +8,7 @@
 //                    Filament plugin renders Filament's own input).
 import { DatePicker } from './picker';
 import { isPickable, snapToPrecision } from './calendar-view';
-import { parseISO, makeISO, compareISO, splitDateTime } from './dates';
+import { parseISO, makeISO, compareISO, splitDateTime, pad2 } from './dates';
 import { hebFullString, hebMonthYearLabel, hebYearGematriaFull, gregToHebParts } from './hebrew';
 import { getGlobalConfig, resolveLang, resolveLabels, resolveLocale, watchPageLang } from './config';
 import { toISOValue, resultValue } from './value';
@@ -42,7 +42,20 @@ export interface DateInputElements {
 const CAL_ICON =
   '<svg class="hdp-cal-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>';
 
-const p2 = (n: number): string => String(n).padStart(2, '0');
+/** Counts what the user does — each press of a button or a key — so a field can
+ * tell whether the press that closed its popup is still going on. */
+let gesture = 0;
+let countingGestures = false;
+function countGestures(): void {
+  if (countingGestures || typeof document === 'undefined') return;
+  countingGestures = true;
+  const next = (): void => { gesture++; };
+  document.addEventListener('mousedown', next, true);
+  document.addEventListener('keydown', next, true);
+  // What a click sets off by itself (a <label> focuses and clicks its field)
+  // comes right after it, and still belongs to it.
+  document.addEventListener('click', () => setTimeout(next, 0), true);
+}
 
 const NAV_KEYS = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End'];
 
@@ -129,9 +142,9 @@ export function formatValue(given: PickerValue | undefined, opt: FormatOptions):
   const year = String(d.getFullYear()).padStart(4, '0');
   if (opt.precision === 'year') return hebrew ? hebYearGematriaFull(gregToHebParts(d).year) : year;
   if (opt.precision === 'month') {
-    return hebrew ? hebMonthYearLabel(d, opt.locale) : `${p2(d.getMonth() + 1)}/${year}`;
+    return hebrew ? hebMonthYearLabel(d, opt.locale) : `${pad2(d.getMonth() + 1)}/${year}`;
   }
-  const day = hebrew ? hebFullString(d, opt.locale) : `${p2(d.getDate())}/${p2(d.getMonth() + 1)}/${year}`;
+  const day = hebrew ? hebFullString(d, opt.locale) : `${pad2(d.getDate())}/${pad2(d.getMonth() + 1)}/${year}`;
   return opt.time && time ? `${day} ${time.slice(0, opt.seconds ? 8 : 5)}` : day;
 }
 
@@ -157,6 +170,8 @@ export class DateInput {
   private attrs: string[] = [];
   /** The field's classes without the ones from `inputAttrs`. */
   private baseClass = '';
+  /** The press that closed the popup by landing outside it (see countGestures). */
+  private closedBy = -1;
 
   constructor(opt: DateInputOptions = {}) {
     this.opt = opt;
@@ -206,6 +221,7 @@ export class DateInput {
   /** Drive a field whose elements already exist in the page. */
   attach(els: DateInputElements): this {
     this.els = els;
+    countGestures(); // before any popup listens for the press that closes it
     const { input, trigger, clear } = els;
 
     if (trigger) {
@@ -226,7 +242,9 @@ export class DateInput {
     }
     if (input) this.attachInput(input);
     if ((this.opt.lang ?? getGlobalConfig().lang) === 'auto') {
-      this.disposers.push(watchPageLang(() => this.refresh()));
+      // text that is being typed stays as it is
+      const typing = (): boolean => this.editable && !!this.els?.input && (this.els.input.getRootNode() as Document).activeElement === this.els.input;
+      this.disposers.push(watchPageLang(() => (typing() ? this.refreshNames() : this.refresh())));
     }
     this.baseClass = this.fieldEl()?.getAttribute('class') ?? '';
     this.applyField();
@@ -246,8 +264,19 @@ export class DateInput {
       // Reaching the field with Tab shows the calendar but leaves focus on the
       // field, so the next Tab simply goes on to the next one. A click (which
       // follows its own focus event) also moves focus into the grid.
-      this.on(input, 'focus', () => this.open());
-      this.on(input, 'click', () => (this.editable ? this.open() : this.openAndFocus()));
+      // Coming back to the browser window focuses the field again; that is not a
+      // reason to open the calendar.
+      let away = false;
+      this.on(input, 'blur', () => { away = !document.hasFocus(); });
+      this.on(input, 'focus', () => {
+        if (!away && !this.justClosed()) this.open();
+        away = false;
+      });
+      this.on(input, 'click', () => {
+        if (this.justClosed()) return;
+        if (this.editable) this.open();
+        else this.openAndFocus();
+      });
     }
     this.on(input, 'paste', (e) => {
       if (this.opt.readonly) return;
@@ -262,7 +291,8 @@ export class DateInput {
       this.on(input, 'keydown', (e) => {
         const key = (e as KeyboardEvent).key;
         if (key === 'Enter') {
-          e.preventDefault();
+          // With the calendar closed and nothing typed, Enter submits the form.
+          if (this.picker || input.value !== this.text()) e.preventDefault();
           this.settleText();
           this.close();
         } else if (key === 'ArrowDown') {
@@ -347,6 +377,7 @@ export class DateInput {
       keepAnchorVisible: this.editable,
       onOpen: undefined, // called below, once this field knows its popup
       onClose: (reason) => {
+        if (reason === 'outside') this.closedBy = gesture;
         this.picker = null;
         this.setExpanded(false);
         this.opt.onClose?.(reason);
@@ -369,6 +400,13 @@ export class DateInput {
   }
 
   // ---- internals ----
+
+  /** A press outside the popup closed it, and is not over yet. On the field's
+   * own <label> that press goes on to focus and click the field — which must not
+   * open the popup again. */
+  private justClosed(): boolean {
+    return this.closedBy === gesture;
+  }
 
   private openAndFocus(): void {
     this.open();
@@ -442,6 +480,8 @@ export class DateInput {
       this.openAndFocus();
     } else if (e.key.length === 1 || e.key === 'Backspace' || e.key === 'Delete') {
       e.preventDefault();
+      // a digit or a Hebrew letter may be a year typed into the years view
+      if (this.picker && /^[\dא-ת]$/.test(e.key)) this.picker.pressKey(e.key);
     }
   }
 

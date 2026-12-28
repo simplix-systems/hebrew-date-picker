@@ -226,6 +226,7 @@ Every option works as a prop (Vue/React/Svelte/Angular) and as a `DatePicker` co
 | `closeOnSelect` | `boolean` | `true` | Close the popup when a day is picked (ignored when `time` is on — confirm with OK). |
 | `rangeBehavior` | `'adjust' \| 'restart'` | `'adjust'` | Range mode: what a click does once the range is complete. `'adjust'` moves the start (in the start calendar) or the end (in the end calendar). `'restart'` starts a new range, and the next click completes it. |
 | `singleDayRange` | `boolean` | `false` | Range mode: closing after one click takes that day as both start and end. Otherwise an unfinished range is dropped. `Esc` always drops it. |
+| `closeOnAdjust` | `boolean` | same as `closeOnSelect` | Range mode with `rangeBehavior: 'adjust'`: close the popup after a click that moved one end of a complete range. `false` keeps it open, so both ends can be moved before OK. |
 | `emitPartial` | `boolean` | `false` | Range mode: also report a range with only one day so far, as `{ start, end: '' }`. |
 | `presets` | `boolean \| RangePreset[]` | `false` | Range mode: quick-range sidebar (today, yesterday, last 7/30 days, this/last month, this/last year + custom). "This month" / "last month/year" are full Hebrew/civil spans (on the Hebrew tab: 1 Tishrei → 29 Elul); "this year" is a rolling window — same day one year back → today. Pass an array of `{ label, range }` to customize. |
 | `iconOnly` | `boolean` | `false` | Input mode: render just a calendar-icon button instead of a text field (a trigger, no visible/typed value). |
@@ -259,6 +260,8 @@ The core `DatePicker` / `DateInput` can be driven at runtime with `setValue()`, 
 
 - `autoFocus` (default `true`): move the focus into the calendar on opening. `false` leaves the caret in the field.
 - `keepAnchorVisible` (default `false`): prefer opening below the field, so it stays in view while typing.
+
+The popup always opens inside the window. Where there is too little room it gets shorter and scrolls inside — opened on the day grid, with the tabs and the buttons in reach — and, to show the whole grid, may slide over its field. A pick that closes the popup leaves it on screen for a moment, fading, with the pick marked (not with `prefers-reduced-motion`).
 
 ### Blocking days
 
@@ -313,6 +316,10 @@ for Hebrew).
 
 > The arrows follow what you see: in Hebrew (**RTL**) `→` is the *previous* day and `←` the *next* one; in English (LTR) it is the other way around.
 
+**Year grid:** type a year to go to it — four digits (`2027`; on the Hebrew calendar `5787`) or Hebrew letters (`תשפז`, read in the millennium on screen; `התשפז` names the millennium too). `Backspace` removes a character. The mouse wheel turns the 20-year blocks.
+
+**Analog clock (`timeStyle: 'clock'`):** press or drag on the dial for an exact value. With the focus on the dial, `↑ / →` and `↓ / ←` step by 1, `PageUp` / `PageDown` by 5 minutes (6 hours), `Home` / `End` go to the first / last value, and `Enter` moves on from the hours to the minutes. The −/+ stepper under the dial also takes a typed number.
+
 In a field: `Tab` into it shows the calendar and keeps the focus on the field; `↓` moves into the calendar. A Gregorian day field can be typed in (`DD/MM/YYYY`, plus `HH:mm` with `time`); any field accepts a pasted Gregorian date, and a range field a pasted pair of dates.
 
 Hover any navigation arrow, month pill or year pill to see a tooltip naming the target (e.g. *"Next month — ניסן (PgDn)"*).
@@ -359,7 +366,7 @@ Everything else (such as `value`, `mode`, `min` / `max`, `presets`, `theme`) is 
 
 ### Overridable labels
 
-`gregorianTab`, `hebrewTab`, `today`, `clear`, `confirm`, `rangeStart`, `rangeEnd`, `pickMonth`, `pickYear`, `prevMonth`, `nextMonth`, `prevYear`, `nextYear`, `jumpPrevYear`, `jumpNextYear`, `hebrewPreview`, `gregorianPreview`, `openPicker` (accessible name of the icon button), `popupTitle` (accessible name of the popup), `presetToday`, `presetYesterday`, `presetLast7Days`, `presetLast30Days`, `presetThisMonth`, `presetLastMonth`, `presetThisYear`, `presetLastYear`, `presetCustom`, `weekdays` (array of 7, Sunday-first).
+`gregorianTab`, `hebrewTab`, `today`, `clear`, `confirm`, `rangeStart`, `rangeEnd`, `pickMonth`, `pickYear`, `prevMonth`, `nextMonth`, `prevYear`, `nextYear`, `jumpPrevYear`, `jumpNextYear`, `hebrewPreview`, `gregorianPreview`, `openPicker` (accessible name of the icon button), `popupTitle` (accessible name of the popup), `pickTime`, `hour`, `minute`, `second` (the button that scrolls a short popup to the time), `presetToday`, `presetYesterday`, `presetLast7Days`, `presetLast30Days`, `presetThisMonth`, `presetLastMonth`, `presetThisYear`, `presetLastYear`, `presetCustom`, `weekdays` (array of 7, Sunday-first).
 
 Global labels belong to the global `lang`; a picker in the other language keeps its own.
 
@@ -439,6 +446,7 @@ formatValue({ start: '2026-06-01', end: '2026-06-30' }, { calendar: 'gregorian' 
 | `gregToHebParts(date)`, `hebToGreg(year, month, day)` | Gregorian ↔ Hebrew. Months are named `'Tishri'`, `'Heshvan'`, `'Kislev'`, `'Tevet'`, `'Shevat'`, `'Adar'` (`'Adar I'` / `'Adar II'`), `'Nisan'`, `'Iyar'`, `'Sivan'`, `'Tamuz'`, `'Av'`, `'Elul'`. |
 | `hebFullString(date)`, `hebMonthName(date)`, `hebMonthYearLabel(date)` | "א׳ תמוז תשפ״ו", "תמוז", "תמוז תשפ״ו". |
 | `hebDayGematria(day)`, `hebYearGematria(year)`, `hebYearGematriaFull(year)` | "ט״ז", "תשפ״ו", "ה׳תשפ״ו". |
+| `parseHebYear(text)` | A year in Hebrew letters → `{ year, full }`: "תשפ״ז" → `{ year: 787, full: false }`, "ה׳תשפ״ז" → `{ year: 5787, full: true }`; `null` without letters. |
 | `getMonthsForYear(year)`, `buildYear(year)` | The months of a Hebrew year: `{ num, name, firstGreg, days }`. `buildYear` also says whether it is a leap year. |
 | `isLeapYear(year)`, `sameHebMonthInYear(year, month)` | Hebrew leap year; the same month in another year (Adar ↔ Adar II). |
 | `getHoliday(date, { diaspora })`, `getRoshChodesh(date)` | `{ name, type }` or `null`. |

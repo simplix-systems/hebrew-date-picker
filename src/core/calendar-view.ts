@@ -9,8 +9,12 @@ import {
   hebYearGematria,
   hebYearGematriaFull,
   hebFullString,
-  hebMonthYearLabel
+  hebMonthName,
+  hebMonthYearLabel,
+  parseHebYear
 } from './hebrew';
+import { isHebrewLocale } from './config';
+import { el } from './dom';
 import { getDayEvents } from './jewish-events';
 import {
   toISO,
@@ -21,6 +25,7 @@ import {
   isBlocked,
   gregMonthNames,
   compareISO,
+  addDays,
   MIN_DATE,
   clampToMin
 } from './dates';
@@ -80,6 +85,8 @@ type GridView = null | 'months' | 'years';
 
 /** How many years a year-grid block shows (fixed window). */
 const YEAR_BLOCK = 20;
+/** A year being typed in the years view is forgotten after this pause (ms). */
+const TYPING_PAUSE = 1500;
 
 const EVENT_TYPE_CLASS: Record<string, string> = {
   yomtov: 'hdp-evt-yomtov',
@@ -102,7 +109,12 @@ export class CalendarView {
   private selected: ISODate | null;
   private gridView: GridView = null;
   /** Last day-cell click, for manual double-click detection. */
-  private lastClick: { iso: ISODate; t: number } | null = null;
+  private lastClick: { iso: ISODate; t: number; jumps: boolean } | null = null;
+  /** Years view: the year typed so far ("תשפז", "2027"). */
+  private typed = '';
+  private typedTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Years view: wheel movement not yet spent on a page, and when the last page turned. */
+  private wheel = { sum: 0, at: 0 };
 
   constructor(root: HTMLElement, opt: CalendarViewOptions) {
     this.root = root;
@@ -116,12 +128,15 @@ export class CalendarView {
     this.root.tabIndex = 0;
     this.root.addEventListener('keydown', this.onKey);
     this.root.addEventListener('mouseleave', this.onLeave);
+    this.root.addEventListener('wheel', this.onWheel, { passive: false });
     this.render();
   }
 
   destroy(): void {
     this.root.removeEventListener('keydown', this.onKey);
     this.root.removeEventListener('mouseleave', this.onLeave);
+    this.root.removeEventListener('wheel', this.onWheel);
+    this.forgetTyped();
     this.root.innerHTML = '';
     hideTip();
   }
@@ -338,22 +353,25 @@ export class CalendarView {
       this.activate(iso, () => {
         this.moveTo(parseISO(iso)!);
         this.commit();
-      });
+      }, cell.classList.contains('is-outside'));
     };
   }
 
   /** Run a day's single-click action, detecting a double-click (same day within
    * ~350ms) and dispatching onDblPick instead — robust across grid rebuilds. */
-  private activate(iso: ISODate, single: () => void): void {
+  private activate(iso: ISODate, single: () => void, jumps = false): void {
     const now = Date.now();
-    if (this.lastClick && this.lastClick.iso === iso && now - this.lastClick.t < 350) {
+    const last = this.lastClick;
+    // After a click on a day of the next / previous month the grid shows that
+    // month, so the second click of a double-click lands on some other day.
+    if (last && now - last.t < 350 && (last.iso === iso || last.jumps)) {
       this.lastClick = null;
       if (this.opt.onDblPick) {
-        this.opt.onDblPick(iso);
+        this.opt.onDblPick(last.iso);
         return;
       }
     }
-    this.lastClick = { iso, t: now };
+    this.lastClick = { iso, t: now, jumps };
     single();
   }
 
@@ -381,7 +399,49 @@ export class CalendarView {
     else if (this.gridView === 'years') this.renderYears();
     else this.renderDays();
     this.renderPreview();
+    this.fit();
     if (keepFocus) this.focus();
+  }
+
+  /** Text too long for its place gets a smaller font instead of being cut: a
+   * month beside a long year in the header ("אדר ב׳" and "תתקצ״ט"), and long
+   * years in the years grid. Runs on every render; call it after the calendar
+   * was added to the page. */
+  fit(retry = true): void {
+    if (typeof getComputedStyle === 'undefined') return;
+    const pills = [...this.root.querySelectorAll<HTMLElement>('.hdp-title .hdp-pill')];
+    const years = [...this.root.querySelectorAll<HTMLElement>('.hdp-mygrid-y .hdp-mycell')];
+    const first = pills[0] ?? years[0];
+    if (!first) return;
+    if (!first.clientWidth) {
+      // not on the page yet: measure once it is
+      if (retry && typeof requestAnimationFrame === 'function') requestAnimationFrame(() => this.fit(false));
+      return;
+    }
+    const cut = (list: HTMLElement[]): boolean => list.some((e) => e.scrollWidth > e.clientWidth);
+    const shrink = (list: HTMLElement[], tooLong = cut): void => {
+      let size = parseFloat(getComputedStyle(list[0]).fontSize);
+      while (tooLong(list) && size > 10) {
+        size -= 0.5;
+        list.forEach((e) => { e.style.fontSize = `${size}px`; });
+      }
+    };
+    if (pills.length && cut(pills)) {
+      const height = pills[0].offsetHeight;
+      pills.forEach((p) => {
+        p.style.minHeight = `${height}px`; // the row keeps its height
+        p.style.paddingInline = '3px';
+      });
+      pills[0].parentElement!.style.gap = '2px';
+      shrink(pills);
+    }
+    // A year cell shows all of its text, so it is measured — with some air around it.
+    const textWidth = (e: HTMLElement): number => {
+      const range = document.createRange();
+      range.selectNodeContents(e);
+      return range.getBoundingClientRect().width;
+    };
+    if (years.length) shrink(years, (list) => list.some((e) => textWidth(e) > e.clientWidth - 8));
   }
 
   private makeHeader(
@@ -424,6 +484,7 @@ export class CalendarView {
 
   private showGrid(view: GridView): void {
     this.gridView = view;
+    this.forgetTyped();
     this.render();
   }
 
@@ -478,9 +539,7 @@ export class CalendarView {
     const L = this.opt.labels;
     const greg = this.opt.type === 'gregorian';
     const monthOf = (d: Date): string =>
-      greg
-        ? gregMonthNames(this.opt.locale)[d.getMonth()]
-        : getMonthsForYear(gregToHebParts(d).year, this.opt.locale).find((m) => m.num === gregToHebParts(d).month)!.name;
+      greg ? gregMonthNames(this.opt.locale)[d.getMonth()] : hebMonthName(d, this.opt.locale);
     const prevYear = this.cursorYear() - 1;
     // Hebrew neighbors vary with the year's length, so their tooltips name the target.
     const named = (label: string, name: string): string => (greg ? label : `${label} - ${name}`);
@@ -522,8 +581,7 @@ export class CalendarView {
         grid.appendChild(el('div', 'hdp-cell is-blank'));
         continue;
       }
-      const date = new Date(first);
-      date.setDate(first.getDate() + offset);
+      const date = addDays(first, offset);
       const iso = toISO(date);
       const cell = el('button', 'hdp-cell') as HTMLButtonElement;
       cell.type = 'button';
@@ -550,15 +608,14 @@ export class CalendarView {
   private gregHebSubtitle(first: Date, last: Date): string {
     const start = gregToHebParts(first);
     const end = gregToHebParts(last);
-    const name = (p: HebrewParts): string =>
-      getMonthsForYear(p.year, this.opt.locale).find((m) => m.num === p.month)!.name;
+    const name = (d: Date): string => hebMonthName(d, this.opt.locale);
     // Subtitle shows the full year with the millennium prefix, e.g. ה׳תשפ״ו
     // (the pills/headers keep the short form).
     if (start.year === end.year && start.month === end.month) {
-      return `${name(start)} ${hebYearGematriaFull(start.year)}`;
+      return `${name(first)} ${hebYearGematriaFull(start.year)}`;
     }
     const from = start.year === end.year ? '' : ` ${hebYearGematriaFull(start.year)}`;
-    return `${name(start)}${from} – ${name(end)} ${hebYearGematriaFull(end.year)}`;
+    return `${name(first)}${from} – ${name(last)} ${hebYearGematriaFull(end.year)}`;
   }
 
   private hebGregSubtitle(first: Date, last: Date): string {
@@ -577,7 +634,8 @@ export class CalendarView {
   private unitCell(text: string, date: Date | null, unit: 'month' | 'year', disabled: boolean): HTMLButtonElement {
     const isPick = this.opt.precision === unit;
     // A pick grid marks the selection; a drill-down grid marks where we are.
-    const marked = isPick ? parseISO(this.selected) : this.greg;
+    // (a range column marks the range's ends instead, in applyUnitRange)
+    const marked = !isPick ? this.greg : this.opt.markSelected !== false ? parseISO(this.selected) : null;
     const c = el('button', 'hdp-mycell') as HTMLButtonElement;
     c.type = 'button';
     c.tabIndex = -1;
@@ -661,6 +719,13 @@ export class CalendarView {
       const disabled = !date || (limited && this.isUnitDisabled(date, 'year'));
       grid.appendChild(this.unitCell(this.yearText(y), date, 'year', disabled));
     }
+    if (this.typed) {
+      // what was typed so far, over the grid — a short popup may hide the header
+      const typed = el('div', 'hdp-typed');
+      typed.setAttribute('aria-live', 'polite');
+      typed.textContent = this.typed;
+      grid.appendChild(typed);
+    }
     this.root.appendChild(grid);
   }
 
@@ -706,7 +771,7 @@ export class CalendarView {
         // Outside Hebrew the month is spelled out: "6/10/2026" is June or October,
         // depending on the reader.
         const spelled = { day: 'numeric', month: 'short', year: 'numeric' } as const;
-        text = date.toLocaleDateString(locale, /^(he|iw)\b/i.test(locale) ? undefined : spelled);
+        text = date.toLocaleDateString(locale, isHebrewLocale(locale) ? undefined : spelled);
       }
     }
     node.textContent = `${type === 'gregorian' ? labels.hebrewPreview : labels.gregorianPreview}: ${text}`;
@@ -725,10 +790,67 @@ export class CalendarView {
       else this.commit();
       return;
     }
+    if (this.gridView === 'years' && !e.ctrlKey && !e.metaKey && !e.altKey && this.typeYear(e.key)) {
+      e.preventDefault();
+      return;
+    }
     const move = this.keyTarget(e);
     if (!move) return;
     e.preventDefault();
     move();
+  };
+
+  /**
+   * Years view: typing a year goes to it — four digits ("2027"; on the Hebrew
+   * calendar "5787"), or Hebrew letters ("תשפז"), read in the millennium on
+   * screen unless the thousands are typed too ("התשפז"). What was typed shows
+   * over the grid; Backspace removes a character and a pause starts over.
+   * Returns whether the key was taken.
+   */
+  private typeYear(key: string): boolean {
+    const digit = /^\d$/.test(key);
+    const letter = /^[א-ת]$/.test(key) && this.opt.type === 'hebrew';
+    if (key === 'Backspace' && this.typed) this.typed = this.typed.slice(0, -1);
+    else if (digit || letter) {
+      // digits and letters don't mix, and a fifth digit starts a new year
+      const mixed = !!this.typed && /\d/.test(this.typed) !== digit;
+      this.typed = (mixed || (digit && this.typed.length >= 4) ? '' : this.typed) + key;
+    } else return false;
+
+    if (this.typedTimer !== null) clearTimeout(this.typedTimer);
+    this.typedTimer = setTimeout(() => {
+      this.forgetTyped();
+      if (this.gridView === 'years' && this.root.isConnected) this.render();
+    }, TYPING_PAUSE);
+
+    const letters = parseHebYear(this.typed);
+    let year: number | null = null;
+    if (/^\d{4}$/.test(this.typed)) year = Number(this.typed);
+    else if (letters) year = letters.full ? letters.year : Math.floor(this.cursorYear() / 1000) * 1000 + letters.year;
+    if (year === null) this.render();
+    else this.step(this.yearsAway(Math.max(this.firstYear(), year) - this.cursorYear()));
+    return true;
+  }
+
+  private forgetTyped(): void {
+    this.typed = '';
+    if (this.typedTimer !== null) clearTimeout(this.typedTimer);
+    this.typedTimer = null;
+  }
+
+  /** Years view: the wheel turns the pages — a notch (or a short swipe on a
+   * trackpad) is one block of years. */
+  private onWheel = (e: WheelEvent): void => {
+    if (this.gridView !== 'years' || e.ctrlKey || !e.deltaY) return;
+    e.preventDefault(); // the years turn; the popup and the page stay where they are
+    const now = Date.now();
+    if (now - this.wheel.at < 160) return; // the tail of the same movement
+    // lines and pages (deltaMode 1 / 2) as pixels
+    this.wheel.sum += e.deltaY * (e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 400 : 1);
+    if (Math.abs(this.wheel.sum) < 60) return;
+    const dir = this.wheel.sum > 0 ? 1 : -1;
+    this.wheel = { sum: 0, at: now };
+    this.pageYears(dir, (d) => this.browse(d));
   };
 
   /** What a navigation key does in the current view, or null for other keys. */
@@ -773,11 +895,7 @@ export class CalendarView {
       return null;
     }
 
-    const days = (n: number) => {
-      const d = new Date(this.greg);
-      d.setDate(d.getDate() + n);
-      return to(d);
-    };
+    const days = (n: number) => to(addDays(this.greg, n));
     switch (e.key) {
       case prev: return days(-1);
       case next: return days(1);
@@ -900,24 +1018,11 @@ function attachTip(cell: HTMLElement, events: JewishEvent[]): void {
     tip.style.top = top + 'px';
     tip.style.left = left + 'px';
   };
-  const hide = () => {
-    if (tipEl) tipEl.classList.remove('is-visible');
-  };
+  // The pointer only: a day cell never takes the focus (the grid itself does).
   cell.addEventListener('mouseenter', show);
-  cell.addEventListener('mouseleave', hide);
-  cell.addEventListener('focus', show, true);
-  cell.addEventListener('blur', hide, true);
+  cell.addEventListener('mouseleave', hideTip);
 }
 
-// ===== tiny DOM helpers =====
-function el<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  className?: string
-): HTMLElementTagNameMap[K] {
-  const e = document.createElement(tag);
-  if (className) e.className = className;
-  return e;
-}
 function isLeapGreg(y: number): boolean {
   return (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
 }

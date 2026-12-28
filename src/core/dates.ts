@@ -2,8 +2,29 @@
 import { getGlobalConfig } from './config';
 import type { ISODate, PickerOptions } from './types';
 
-function pad(n: number): string {
+/** A number as two digits: 7 → "07". */
+export function pad2(n: number): string {
   return String(n).padStart(2, '0');
+}
+
+/** "HH:mm[:ss]" → [hours, minutes, seconds]; a missing or broken part is 0. */
+export function parseTime(time: string | null | undefined): [number, number, number] {
+  const p = (time || '').split(':').map((n) => parseInt(n, 10) || 0);
+  return [p[0] || 0, p[1] || 0, p[2] || 0];
+}
+
+/** → "HH:mm" or "HH:mm:ss". Each part wraps around its range: hour 24 is 00,
+ * minute -1 is 59. */
+export function formatTime(h: number, m: number, s: number, seconds: boolean): string {
+  const part = (n: number, size: number): string => pad2(((n % size) + size) % size);
+  return `${part(h, 24)}:${part(m, 60)}` + (seconds ? `:${part(s, 60)}` : '');
+}
+
+/** The date `n` days after `d` (before it, for a negative `n`). */
+export function addDays(d: Date, n: number): Date {
+  const out = new Date(d); // not `new Date(y, …)`: that reads years 0–99 as 19xx
+  out.setDate(out.getDate() + n);
+  return out;
 }
 
 /** Split an ISO date (year may be negative, e.g. "-3760-09-07") into numbers. */
@@ -28,7 +49,7 @@ export function toISO(date: Date | null | undefined): ISODate {
   if (!date) return '';
   const y = date.getFullYear();
   const ys = y < 0 ? '-' + String(-y).padStart(4, '0') : String(y).padStart(4, '0');
-  return `${ys}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+  return `${ys}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
 }
 
 /**
@@ -52,11 +73,6 @@ export function clampToMin(d: Date): Date {
 export function gregMonthNames(locale: string = getGlobalConfig().locale): string[] {
   const fmt = new Intl.DateTimeFormat(locale, { month: 'long' });
   return Array.from({ length: 12 }, (_, i) => fmt.format(new Date(2021, i, 1)));
-}
-
-/** Strip time → midnight local. */
-export function atMidnight(d: Date): Date {
-  return new Date(d.getFullYear(), d.getMonth(), d.getDate());
 }
 
 /** Midnight-safe local Date for ANY year (0–99 and BCE included), or null when
@@ -89,7 +105,7 @@ export function splitDateTime(value: string | null | undefined): { date: ISODate
     const instant = new Date(s.replace(' ', 'T'));
     if (!isNaN(instant.getTime())) {
       const t = [instant.getHours(), instant.getMinutes(), instant.getSeconds()];
-      return { date: toISO(instant), time: t.map(pad).join(':') };
+      return { date: toISO(instant), time: t.map(pad2).join(':') };
     }
   }
   const date = toISO(parseISO(m[1]));

@@ -65,6 +65,25 @@ export function hebYearGematriaFull(y: number): string {
   return prefix + insertGershayim(gematriaThree(rest));
 }
 
+const LETTER_VALUES: Record<string, number> = {
+  א: 1, ב: 2, ג: 3, ד: 4, ה: 5, ו: 6, ז: 7, ח: 8, ט: 9, י: 10, כ: 20, ך: 20, ל: 30, מ: 40, ם: 40,
+  נ: 50, ן: 50, ס: 60, ע: 70, פ: 80, ף: 80, צ: 90, ץ: 90, ק: 100, ר: 200, ש: 300, ת: 400
+};
+
+/**
+ * A Hebrew year written in letters → its number: "תשפ״ז" → 787, "ה׳תשפ״ז" → 5787.
+ * `full` says whether the thousands were written (a small letter before a larger
+ * one); without them the caller picks the millennium. Geresh marks are ignored.
+ * Null when the text has no Hebrew letters.
+ */
+export function parseHebYear(text: string): { year: number; full: boolean } | null {
+  const values = [...text].map((c) => LETTER_VALUES[c]).filter((v) => v !== undefined);
+  if (!values.length) return null;
+  const full = values.length > 1 && values[0] < 10 && values[1] > values[0];
+  const sum = (list: number[]): number => list.reduce((a, b) => a + b, 0);
+  return full ? { year: values[0] * 1000 + sum(values.slice(1)), full } : { year: sum(values), full };
+}
+
 /** Convert a Hebrew day-of-month (1–30) to gematria with geresh/gershayim. */
 export function hebDayGematria(d: number): string {
   if (d < 1 || d > 30) return String(d);

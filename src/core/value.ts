@@ -1,14 +1,13 @@
 // value.ts - Values as the app hands them over (ISO strings or Date objects) and
 // as the pickers report them back.
-import { toISO } from './dates';
+import { pad2, toISO } from './dates';
 import type { DateValue, ISODate, ISOValue, PickerResult, PickerValue } from './types';
 
 /** One date → ISO. A Date stands for the day (and time) it shows in LOCAL time. */
 function isoOf(v: DateValue | null | undefined, time: boolean): ISODate {
   if (!(v instanceof Date)) return v || '';
   if (isNaN(v.getTime())) return '';
-  const p = (n: number): string => String(n).padStart(2, '0');
-  return toISO(v) + (time ? `T${p(v.getHours())}:${p(v.getMinutes())}:${p(v.getSeconds())}` : '');
+  return toISO(v) + (time ? `T${pad2(v.getHours())}:${pad2(v.getMinutes())}:${pad2(v.getSeconds())}` : '');
 }
 
 /** A value given by the app → ISO strings, or null when it is empty. */

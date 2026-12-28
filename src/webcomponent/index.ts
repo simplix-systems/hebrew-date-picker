@@ -38,6 +38,7 @@ const BOOL_ATTRS = [
   'readonly',
   'required',
   'emit-partial',
+  'close-on-adjust',
   'single-day-range',
   'highlight-shabbat',
   'highlight-holidays',
@@ -89,12 +90,15 @@ export class HebrewDatePickerElement extends Base {
 
   private view: DatePicker | DateInput | null = null;
   private _value: PickerValue = null;
+  /** The value was set or picked: the `value` attribute no longer says what it is. */
+  private _valueSet = false;
   private _labels: Partial<PickerLabels> | undefined;
   /** Options set as properties; they win over the attributes. */
   private _live: LiveOptions = {};
 
   connectedCallback(): void {
-    if (this._value == null) this._value = parseValue(this.getAttribute('value'));
+    // A value that was cleared stays cleared when the element is moved in the page.
+    if (!this._valueSet) this._value = parseValue(this.getAttribute('value'));
     this.render();
   }
 
@@ -115,6 +119,7 @@ export class HebrewDatePickerElement extends Base {
     return this._value;
   }
   set value(v: PickerValue) {
+    this._valueSet = true;
     this._value = v;
     this.view?.setValue(v ?? null);
   }
@@ -220,6 +225,7 @@ export class HebrewDatePickerElement extends Base {
       closeOnSelect: this.boolAttr('close-on-select'),
       rangeBehavior: (this.getAttribute('range-behavior') as RangeBehavior) || undefined,
       emitPartial: this.boolAttr('emit-partial'),
+      closeOnAdjust: this.boolAttr('close-on-adjust'),
       singleDayRange: this.boolAttr('single-day-range'),
       iconOnly: this.boolAttr('icon-only'),
       allowInput: this.boolAttr('allow-input'),
@@ -236,6 +242,7 @@ export class HebrewDatePickerElement extends Base {
       ...this.live(),
       value: this._value,
       onSelect: (r: PickerResult) => {
+        this._valueSet = true;
         this._value = resultValue(r);
         this.dispatchEvent(new CustomEvent<PickerResult>('change', { detail: r, bubbles: true, composed: true }));
       },

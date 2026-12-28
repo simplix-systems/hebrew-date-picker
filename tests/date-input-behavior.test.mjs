@@ -341,3 +341,30 @@ test('a field in a modal opens its popup inside it', () => {
   input.click();
   assert.equal(popups()[0].parentElement, document.querySelector('dialog'));
 });
+
+test("a press outside that goes on to the field — on its <label> — does not open the popup again", () => {
+  const { input } = setup();
+  input.focus();
+  assert.equal(popups().length, 1);
+  // The press lands on the label: the popup closes, and then the label focuses and
+  // clicks its field, all as one press.
+  document.body.dispatchEvent(new window.MouseEvent('mousedown', { bubbles: true }));
+  assert.equal(popups().length, 0);
+  input.blur();
+  input.focus();
+  input.click();
+  assert.equal(popups().length, 0);
+  // the next press is a new one
+  input.dispatchEvent(new window.MouseEvent('mousedown', { bubbles: true }));
+  input.click();
+  assert.equal(popups().length, 1);
+});
+
+test('a digit or a Hebrew letter typed on the field goes to the calendar (a year, in the years view)', () => {
+  const { input } = setup({ value: '2026-06-10' });
+  input.focus();
+  document.querySelectorAll('.hdp-popup .hdp-title .hdp-pill')[1].click();
+  for (const k of 'תשצ') key(input, k);
+  assert.equal(document.querySelector('.hdp-popup .hdp-mycell.is-cursor').textContent, 'תש״צ');
+  assert.equal(input.value, 'כ״ה סיון תשפ״ו', 'the text is not edited');
+});

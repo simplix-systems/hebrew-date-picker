@@ -67,6 +67,7 @@ export const HebrewDatePicker = defineComponent({
     closeOnSelect: optionalBoolean,
     rangeBehavior: { type: String as PropType<RangeBehavior>, default: undefined },
     emitPartial: optionalBoolean,
+    closeOnAdjust: optionalBoolean,
     singleDayRange: optionalBoolean,
     presets: { type: [Boolean, Array] as PropType<boolean | RangePreset[]>, default: undefined },
     labels: { type: Object as PropType<Partial<PickerLabels>>, default: undefined },

@@ -26,6 +26,7 @@ export {
   hebDayGematria,
   hebYearGematria,
   hebYearGematriaFull,
+  parseHebYear,
   hebFullString,
   hebMonthName,
   hebMonthYearLabel

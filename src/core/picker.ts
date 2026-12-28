@@ -2,8 +2,9 @@
 // action bar, value management. Wraps one or two CalendarView grids.
 import { CalendarView, isPickable, removeTip, snapToPrecision, unitSpan } from './calendar-view';
 import { buildClockTime } from './time-clock';
+import { el, rebuildKeepingFocus } from './dom';
 import { getGlobalConfig, resolveLang, resolveLabels, resolveLocale, watchPageLang } from './config';
-import { toISO, parseISO, compareISO, splitDateTime, isOutOfRange } from './dates';
+import { toISO, parseISO, compareISO, splitDateTime, isOutOfRange, addDays, formatTime, pad2, parseTime } from './dates';
 import { gregToHebParts, getMonthsForYear, hebToGreg, sameHebMonthInYear } from './hebrew';
 import { toISOValue } from './value';
 import type {
@@ -56,6 +57,7 @@ interface Resolved {
   presets: boolean | RangePreset[];
   rangeBehavior: RangeBehavior;
   emitPartial: boolean;
+  closeOnAdjust: boolean;
   singleDayRange: boolean;
   keepAnchorVisible: boolean;
   autoFocus: boolean;
@@ -110,10 +112,20 @@ const openOn = new WeakMap<HTMLElement, DatePicker>();
 let returningFocusTo: HTMLElement | null = null;
 /** Numbers the popups, so a field can point at its own (aria-controls). */
 let popupCount = 0;
+/** The fading copy of the popup that closed last (see fadeOut). */
+let ghost: HTMLElement | null = null;
+function dropGhost(): void {
+  ghost?.remove();
+  ghost = null;
+}
 
 const TAB_STOPS = 'button, input, select, [tabindex]';
 /** Smallest useful popup height before it is allowed to cover its anchor. */
 const MIN_POPUP_H = 300;
+/** A typeable field stays in view: its popup shrinks to this before covering it. */
+const MIN_TYPING_H = 200;
+/** A picked day stays on screen this long (ms) while its popup fades away. */
+const FADE_MS = 420;
 /** Popup distance from the anchor / from the viewport edges. */
 const GAP = 6;
 const EDGE = 8;
@@ -193,6 +205,7 @@ export class DatePicker {
       presets: options.presets ?? false,
       rangeBehavior: options.rangeBehavior ?? g.rangeBehavior,
       emitPartial: options.emitPartial ?? g.emitPartial,
+      closeOnAdjust: options.closeOnAdjust ?? options.closeOnSelect ?? g.closeOnSelect,
       singleDayRange: options.singleDayRange ?? g.singleDayRange,
       keepAnchorVisible: options.keepAnchorVisible ?? false,
       autoFocus: options.autoFocus ?? true,
@@ -245,6 +258,15 @@ export class DatePicker {
     this.applyLang();
     this.buildPanel();
     container.appendChild(this.panel);
+    this.views.forEach((v) => v.fit());
+    // The arrow keys mark a day without picking it (Enter picks). Once the focus
+    // leaves, show the real value again — as closing a popup does.
+    this.panel.addEventListener('focusout', (e) => {
+      if (this.opt.mode === 'range' || this.panel.contains((e.relatedTarget as Node | null) ?? null)) return;
+      if (same(this.snapshot(), this.known)) return;
+      this.load(this.known);
+      this.showValue();
+    });
     this.refreshContrast();
     this.watchLang();
     return this;
@@ -277,12 +299,14 @@ export class DatePicker {
     if (this.opt.disabled || this.opt.readonly || anchor === returningFocusTo) return this;
     this.close();
     openOn.get(anchor)?.close();
+    dropGhost();
     this.opt.inline = false;
     this.host = anchor;
     this.applyLang();
     this.buildPanel();
     const opener = document.activeElement as HTMLElement | null;
     this.attachPopup(anchor);
+    this.views.forEach((v) => v.fit());
     this.isOpen = true;
     openOn.set(anchor, this);
     this.refreshContrast();
@@ -406,10 +430,39 @@ export class DatePicker {
     // dropped, so reopening shows the real value.
     this.load(this.known);
     const hadFocus = this.panel.contains(document.activeElement);
+    if (reason === 'select') this.fadeOut();
     this.teardown();
     this.panel.remove();
     if (hadFocus && reason !== 'outside' && reason !== 'api') this.returnFocus();
     if (this.opt.onClose) this.opt.onClose(reason);
+  }
+
+  /** Closing on a pick: a copy of the panel, with the pick marked in it, stays for
+   * a moment and fades away — so the user sees what was taken. The picker itself
+   * is closed at once; the copy takes no clicks and no focus. */
+  private fadeOut(): void {
+    dropGhost();
+    const parent = this.panel.parentElement;
+    const still = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (!parent || still || typeof this.panel.animate !== 'function') return;
+    const copy = this.panel.cloneNode(true) as HTMLElement;
+    copy.removeAttribute('id');
+    copy.removeAttribute('role');
+    copy.setAttribute('aria-hidden', 'true');
+    copy.setAttribute('inert', '');
+    copy.classList.add('hdp-closing');
+    const scrolled = [...this.panel.querySelectorAll<HTMLElement>('.hdp-body, .hdp-presets-list')].map((e) => e.scrollTop);
+    parent.appendChild(copy);
+    if (copy.hasAttribute('popover')) copy.showPopover();
+    copy.querySelectorAll<HTMLElement>('.hdp-body, .hdp-presets-list').forEach((e, i) => { e.scrollTop = scrolled[i]; });
+    ghost = copy;
+    const fade = copy.animate([{ opacity: 1 }, { opacity: 1, offset: 0.4 }, { opacity: 0 }], { duration: FADE_MS, easing: 'ease-out' });
+    const done = (): void => {
+      copy.remove();
+      if (ghost === copy) ghost = null;
+    };
+    fade.onfinish = fade.oncancel = done;
+    setTimeout(done, FADE_MS + 100); // a page that isn't being drawn runs no animation
   }
 
   private returnFocus(): void {
@@ -425,6 +478,7 @@ export class DatePicker {
 
   /** Remove everything (inline or popup). */
   destroy(): void {
+    if (this.isOpen) dropGhost();
     this.teardown();
     if (this.panel) this.panel.remove();
   }
@@ -460,6 +514,7 @@ export class DatePicker {
 
   private watchLang(): void {
     if (this.langOption !== 'auto' || this.stopLangWatch || !this.host) return;
+    if (!this.isOpen && !this.opt.inline) return; // a closed popup has nothing to redraw
     this.stopLangWatch = watchPageLang(() => this.syncLang());
   }
 
@@ -611,13 +666,17 @@ export class DatePicker {
   }
 
   private renderPanel(): void {
+    // A rebuild removes the focused control; without focus, the next Tab would
+    // leave the popup and close it.
+    const active = (this.panel.getRootNode() as Document | ShadowRoot).activeElement;
+    const focused = !active || !this.panel.contains(active) ? null : active.closest('.hdp-cal') ? 'grid' : 'tab';
     this.panel.innerHTML = '';
     if (!this.opt.inline) this.panel.setAttribute('aria-label', this.opt.labels.popupTitle);
     this.views.forEach((v) => v.destroy());
     this.views = [];
     this.timeRefreshers = [];
 
-    // Tabs (skip when monthOnly still shows tabs; tabs switch calendar system)
+    // Tabs: they switch the calendar system
     const tabs = document.createElement('div');
     tabs.className = 'hdp-tabs';
     const order: CalendarType[] =
@@ -673,6 +732,9 @@ export class DatePicker {
 
     this.panel.appendChild(this.buildActions());
     this.refreshActions();
+    if (this.isOpen) this.place('size'); // a new body: size and scroll it again
+    if (focused === 'grid') this.focus();
+    else if (focused) this.panel.querySelector<HTMLElement>('.hdp-tab.is-active')?.focus({ preventScroll: true });
   }
 
   // ===== Quick-range presets (range mode) =====
@@ -688,6 +750,9 @@ export class DatePicker {
     const hi = splitDateTime(max).date;
     return list.map((p) => {
       let { start, end } = typeof p.range === 'function' ? p.range(this.type) : p.range;
+      // a month / year picker reports the first day of the unit, here too
+      start = snapToPrecision(start, this.opt.precision, this.type);
+      end = snapToPrecision(end, this.opt.precision, this.type);
       let disabled = isOutOfRange(start, end, min, max);
       if (!disabled) {
         // A range that sticks out of what may be picked is cut to the part inside.
@@ -705,8 +770,8 @@ export class DatePicker {
   private cutBlockedEnds(start: ISODate, end: ISODate): [ISODate, ISODate] | null {
     if (this.opt.precision !== 'day' || !(this.own.disabledDates || this.own.isDateDisabled)) return [start, end];
     const free = (iso: ISODate): boolean => this.canPick(iso);
-    while (compareISO(start, end) <= 0 && !free(start)) start = toISO(shiftDays(parseISO(start)!, 1));
-    while (compareISO(start, end) <= 0 && !free(end)) end = toISO(shiftDays(parseISO(end)!, -1));
+    while (compareISO(start, end) <= 0 && !free(start)) start = toISO(addDays(parseISO(start)!, 1));
+    while (compareISO(start, end) <= 0 && !free(end)) end = toISO(addDays(parseISO(end)!, -1));
     return compareISO(start, end) <= 0 ? [start, end] : null;
   }
 
@@ -733,9 +798,9 @@ export class DatePicker {
   }
 
   private buildPresets(presets: ReturnType<DatePicker['resolvedPresets']>): HTMLElement {
-    const wrap = ce('div', 'hdp-presets');
+    const wrap = el('div', 'hdp-presets');
     // The list takes the height of the calendars and scrolls when it is longer.
-    const list = wrap.appendChild(ce('div', 'hdp-presets-list'));
+    const list = wrap.appendChild(el('div', 'hdp-presets-list'));
     presets.forEach((p) => {
       const b = document.createElement('button');
       b.type = 'button';
@@ -844,7 +909,8 @@ export class DatePicker {
   // Endpoints are normalised so start ≤ end.
   private onRangeClick(iso: ISODate, which: 'start' | 'end'): void {
     const complete = !!this.startISO && !!this.endISO;
-    if (complete && this.opt.rangeBehavior === 'restart') {
+    const adjusts = complete && this.opt.rangeBehavior !== 'restart';
+    if (complete && !adjusts) {
       this.startISO = iso;
       this.endISO = '';
     } else if (complete ? which === 'start' : !this.startISO) {
@@ -858,7 +924,8 @@ export class DatePicker {
     this.refreshRange();
     if (this.isHalf) this.opt.onRangeStart?.(this.combine(this.startISO, this.startTime));
     this.emit();
-    if (!this.isHalf && !this.opt.time && this.opt.closeOnSelect) this.close('select');
+    const closes = adjusts ? this.opt.closeOnAdjust : this.opt.closeOnSelect;
+    if (!this.isHalf && !this.opt.time && closes) this.close('select');
   }
 
   private onRangeDbl(iso: ISODate): void {
@@ -985,30 +1052,23 @@ export class DatePicker {
     const is12 = this.opt.timeFormat === '12';
     const withSec = this.opt.seconds;
     const style = this.timeStyleNorm();
-    if (style === 'clock') return buildClockTime({ is12, seconds: withSec, get, set });
+    if (style === 'clock') return buildClockTime({ is12, seconds: withSec, labels: this.opt.labels, get, set });
     if (style === 'native') return buildNativeTime(get, set, withSec);
 
-    const wrap = ce('div', 'hdp-time hdp-time-' + style);
-    const parse = (): [number, number, number] => {
-      const p = (get() || '').split(':').map((n) => parseInt(n, 10));
-      return [isNaN(p[0]) ? 0 : p[0], isNaN(p[1]) ? 0 : p[1], isNaN(p[2]) ? 0 : p[2]];
-    };
-    const p2 = (n: number) => String(n).padStart(2, '0');
-    const store = (h: number, m: number, s: number) => {
-      const H = ((h % 24) + 24) % 24;
-      const M = ((m % 60) + 60) % 60;
-      const S = ((s % 60) + 60) % 60;
-      set(withSec ? `${p2(H)}:${p2(M)}:${p2(S)}` : `${p2(H)}:${p2(M)}`);
+    const wrap = el('div', 'hdp-time hdp-time-' + style);
+    const store = (h: number, m: number, s: number): void => {
+      set(formatTime(h, m, s, withSec));
       render();
     };
     const colonNode = () => {
-      const c = ce('span', 'hdp-time-colon');
+      const c = el('span', 'hdp-time-colon');
       c.textContent = ':';
       return c;
     };
-    const render = () => {
+    const render = (): void => rebuildKeepingFocus(wrap, draw);
+    const draw = (): void => {
       wrap.innerHTML = '';
-      const [hh, mm, ss] = parse();
+      const [hh, mm, ss] = parseTime(get());
       const dispHour = is12 ? ((hh + 11) % 12) + 1 : hh;
       const ampm = hh < 12 ? 'AM' : 'PM';
 
@@ -1027,7 +1087,7 @@ export class DatePicker {
           wrap.appendChild(stepper(ss, (delta) => store(hh, mm, ss + delta), (v) => store(hh, mm, v), 0, 59));
         }
         if (is12) {
-          const t = ce('button', 'hdp-time-ampm') as HTMLButtonElement;
+          const t = el('button', 'hdp-time-ampm');
           t.type = 'button';
           t.textContent = ampm;
           t.onclick = (e) => { e.stopPropagation(); store((hh + 12) % 24, mm, ss); };
@@ -1036,22 +1096,24 @@ export class DatePicker {
       } else {
         // dropdown selects
         const hourSel = sel(
-          range(is12 ? 1 : 0, is12 ? 12 : 23).map((v) => [String(v).padStart(2, '0'), v]),
+          range(is12 ? 1 : 0, is12 ? 12 : 23).map((v) => [pad2(v), v]),
           dispHour,
           (v) => store(is12 ? to24(Number(v), ampm) : Number(v), mm, ss)
         );
         const minSel = sel(
-          range(0, 59).map((v) => [String(v).padStart(2, '0'), v]),
+          range(0, 59).map((v) => [pad2(v), v]),
           mm,
           (v) => store(hh, Number(v), ss)
         );
+        hourSel.setAttribute('aria-label', this.opt.labels.hour);
+        minSel.setAttribute('aria-label', this.opt.labels.minute);
         wrap.appendChild(hourSel);
         wrap.appendChild(colonNode());
         wrap.appendChild(minSel);
         if (withSec) {
           wrap.appendChild(colonNode());
           wrap.appendChild(sel(
-            range(0, 59).map((v) => [String(v).padStart(2, '0'), v]),
+            range(0, 59).map((v) => [pad2(v), v]),
             ss,
             (v) => store(hh, mm, Number(v))
           ));
@@ -1102,6 +1164,7 @@ export class DatePicker {
         this.startISO = iso;
         this.views[0]?.setValue(iso);
         this.emit();
+        if (!this.opt.time && this.opt.closeOnSelect) this.close('select');
       }
     });
 
@@ -1113,6 +1176,14 @@ export class DatePicker {
 
     actions.appendChild(clear);
     actions.appendChild(today);
+    if (this.opt.time && !this.opt.inline) {
+      // Shown only while the popup is too short to show everything (`hdp-capped`).
+      const time = btn('hdp-btn hdp-btn-ghost hdp-btn-time', '', () => this.scrollToTime());
+      time.innerHTML = CLOCK_ICON;
+      time.setAttribute('aria-label', L.pickTime);
+      time.title = L.pickTime;
+      actions.appendChild(time);
+    }
     const spacer = document.createElement('div');
     spacer.style.flex = '1';
     actions.appendChild(spacer);
@@ -1167,7 +1238,12 @@ export class DatePicker {
   /** Report the value. Half a range is reported only with `emitPartial`. */
   private emit(): void {
     if (this.isHalf && !this.opt.emitPartial) return;
-    this.known = this.reported = this.snapshot();
+    this.reported = this.snapshot();
+    // A range is reported with its ends in order — on one day, by their times.
+    // That is what the app hands back, so it must not look like a new value.
+    const [a, at, b, bt] = this.reported;
+    const swapped = !!a && !!b && compareISO(this.combine(a, at), this.combine(b, bt)) > 0;
+    this.known = swapped ? [b, bt, a, at] : this.reported;
     this.opt.onSelect?.(this.result());
   }
 
@@ -1194,15 +1270,15 @@ export class DatePicker {
   /** What the end calendar opens on: the month after `base` in the active calendar. */
   private nextMonthISO(base: ISODate): ISODate {
     const [, last] = unitSpan(parseISO(base) ?? new Date(), 'month', this.type);
-    return toISO(shiftDays(parseISO(last)!, 1));
+    return toISO(addDays(parseISO(last)!, 1));
   }
 
   // ===== Popup positioning =====
   // The panel is fixed-positioned and re-placed on every scroll/resize, tracking
-  // the anchor's LIVE rect. Because `top` is derived from the anchor each time
-  // (and NOT clamped to the viewport), the panel scrolls WITH the anchor and
-  // leaves the screen gradually as the anchor does — instead of staying pinned
-  // to the viewport edge in the user's face.
+  // the anchor's LIVE rect. It opens inside the viewport; after that `top` follows
+  // the anchor (and is NOT clamped to the viewport), so the panel scrolls WITH the
+  // anchor and leaves the screen gradually as the anchor does — instead of staying
+  // pinned to the viewport edge in the user's face.
   //
   // `what`: 'side'   — opening / viewport resize: pick above or below, then size;
   //         'size'   — the panel's content changed: keep the side;
@@ -1216,6 +1292,9 @@ export class DatePicker {
     const vw = document.documentElement.clientWidth || window.innerWidth;
 
     if (what !== 'follow') {
+      // Measuring at full height would send a scrolled body back to its top.
+      const body = this.panel.querySelector<HTMLElement>('.hdp-body');
+      const scrolled = body?.scrollTop ?? 0;
       style.maxHeight = '';
       const full = this.panel.offsetHeight;
       const below = vh - r.bottom - GAP - EDGE;
@@ -1223,20 +1302,29 @@ export class DatePicker {
       if (what === 'side') {
         // Typeable field: strongly prefer BELOW, so the input stays on top with
         // the caret visible. Otherwise show as much of the panel as possible.
-        const wanted = this.opt.keepAnchorVisible ? Math.min(full, 200) : full;
+        const wanted = this.opt.keepAnchorVisible ? Math.min(full, MIN_TYPING_H) : full;
         this.placeAbove = below < wanted && above > below;
       }
       const room = this.placeAbove ? above : below;
       this.overlap = 0;
-      // A panel that sticks out of the viewport is fine while scrolling the page
-      // reveals the rest of it. When it can't, cap the height (the body scrolls
-      // inside, the action bar stays in reach) and, on a viewport with no room on
-      // either side, slide over the anchor.
-      if (full > room && (full > vh - 2 * EDGE || full - room > this.pageScrollRoom())) {
-        const height = Math.min(full, Math.max(room, Math.min(MIN_POPUP_H, vh - 2 * EDGE)));
+      // The panel never sticks out of the viewport: with too little room its
+      // height is capped — the body scrolls inside, the tabs and the action bar
+      // stay in reach. It keeps at least the height that shows the whole day grid
+      // and, to get it, slides over the anchor.
+      if (full > room) {
+        const least = this.opt.keepAnchorVisible ? MIN_TYPING_H : Math.max(MIN_POPUP_H, this.gridHeight(body, full));
+        const height = Math.min(full, Math.max(room, Math.min(least, vh - 2 * EDGE)));
         style.maxHeight = height + 'px';
         this.overlap = height - room;
       }
+      const capped = style.maxHeight !== '';
+      // The quick ranges stay in view beside the scrolling calendars: as tall as
+      // what the body shows (see `.hdp-capped .hdp-presets` in the stylesheet).
+      const pad = body && capped ? parseFloat(getComputedStyle(body).paddingTop) || 0 : 0;
+      style.setProperty('--hdp-presets-h', body && capped ? `${body.clientHeight - 2 * pad}px` : '');
+      style.setProperty('--hdp-presets-top', body && capped ? `${pad}px` : '');
+      if (body) body.scrollTop = scrolled;
+      this.showCalendarFirst(capped);
     }
 
     const height = this.panel.offsetHeight;
@@ -1252,14 +1340,47 @@ export class DatePicker {
     style.left = left + 'px';
   }
 
-  /** How far the page can still scroll to reveal a panel that sticks out. */
-  private pageScrollRoom(): number {
-    const doc = document.documentElement;
-    const locked = [doc, document.body].some((el) => getComputedStyle(el).overflowY === 'hidden');
-    // Above the anchor it is the TOP that would stick out — the tabs and the month
-    // name — so a user would open the picker onto its last rows.
-    if (locked || this.placeAbove || this.panel.parentElement !== document.body) return 0;
-    return doc.scrollHeight - window.innerHeight - window.scrollY;
+  /** A popup too short for its content scrolls inside. It opens on the day grid:
+   * the month above it and the time below it are one scroll away. */
+  private showCalendarFirst(capped: boolean): void {
+    this.panel.classList.toggle('hdp-capped', capped);
+    const body = this.panel.querySelector<HTMLElement>('.hdp-body');
+    if (!capped || !body || body === this.scrolledBody) return;
+    this.scrolledBody = body;
+    const [from, to] = this.gridEnds(body);
+    if (!from || !to) return;
+    const view = body.getBoundingClientRect();
+    const top = from.getBoundingClientRect().top;
+    const bottom = to.getBoundingClientRect().bottom;
+    body.scrollTop += (top + bottom) / 2 - (view.top + view.bottom) / 2;
+  }
+
+  /** The body that was already scrolled to its calendar. */
+  private scrolledBody: HTMLElement | null = null;
+
+  /** Scroll a short popup down to the time control and move the focus there. */
+  private scrollToTime(): void {
+    const body = this.panel.querySelector<HTMLElement>('.hdp-body');
+    const col = this.opt.mode === 'range' && this.lastFocusedCol === 'end' ? 1 : 0;
+    const time = this.panel.querySelectorAll<HTMLElement>('.hdp-time, .hdp-clock')[col];
+    if (!body || !time) return;
+    body.scrollTop += time.getBoundingClientRect().bottom - body.getBoundingClientRect().bottom + 12;
+    time.querySelector<HTMLElement>(TAB_STOPS)?.focus({ preventScroll: true });
+  }
+
+  /** The panel height that shows the weekdays and the whole grid of one calendar
+   * (measured while the panel has its full height). */
+  private gridHeight(body: HTMLElement | null, full: number): number {
+    const [from, to] = this.gridEnds(body);
+    if (!body || !from || !to) return 0;
+    const grid = to.getBoundingClientRect().bottom - from.getBoundingClientRect().top;
+    return full - body.offsetHeight + grid + 16;
+  }
+
+  /** Where the grid of the first calendar starts (its weekdays row) and ends. */
+  private gridEnds(body: HTMLElement | null): [Element | null, Element | null] {
+    const cal = body?.querySelector('.hdp-cal');
+    return [cal?.querySelector('.hdp-weekdays, .hdp-mygrid') ?? null, cal?.querySelector('.hdp-grid, .hdp-mygrid') ?? null];
   }
 }
 
@@ -1274,11 +1395,6 @@ export class DatePicker {
 function startOfToday(): Date {
   const n = new Date();
   return new Date(n.getFullYear(), n.getMonth(), n.getDate());
-}
-function shiftDays(d: Date, n: number): Date {
-  const out = new Date(d); // not `new Date(y, …)`: that reads years 0–99 as 19xx
-  out.setDate(out.getDate() + n);
-  return out;
 }
 
 /** Today's Hebrew date, one Hebrew year back (day clamped to the month). */
@@ -1295,7 +1411,7 @@ function hebThisMonthSpan(): { start: ISODate; end: ISODate } {
   const p = gregToHebParts(startOfToday());
   const m = sameHebMonthInYear(p.year, p.month);
   const first = hebToGreg(p.year, m.num, 1) || startOfToday();
-  return { start: toISO(first), end: toISO(shiftDays(first, m.days - 1)) };
+  return { start: toISO(first), end: toISO(addDays(first, m.days - 1)) };
 }
 
 /** Full span of the current civil month (1st → last day). */
@@ -1328,7 +1444,7 @@ function hebLastMonthSpan(): { start: ISODate; end: ISODate } {
     idx = months.length - 1;
   }
   const m = months[idx];
-  return { start: toISO(m.firstGreg), end: toISO(shiftDays(m.firstGreg, m.days - 1)) };
+  return { start: toISO(m.firstGreg), end: toISO(addDays(m.firstGreg, m.days - 1)) };
 }
 
 /** Full span of the previous Hebrew year (1 Tishrei → 29 Elul). */
@@ -1338,7 +1454,7 @@ function hebLastYearSpan(): { start: ISODate; end: ISODate } {
   const last = months[months.length - 1];
   return {
     start: toISO(months[0].firstGreg),
-    end: toISO(shiftDays(last.firstGreg, last.days - 1))
+    end: toISO(addDays(last.firstGreg, last.days - 1))
   };
 }
 
@@ -1362,9 +1478,9 @@ function builtinPresets(L: PickerLabels): RangePreset[] {
   });
   return [
     { label: L.presetToday, range: () => { const t = toISO(startOfToday()); return { start: t, end: t }; } },
-    { label: L.presetYesterday, range: () => { const y = toISO(shiftDays(startOfToday(), -1)); return { start: y, end: y }; } },
-    { label: L.presetLast7Days, range: () => rolling(shiftDays(startOfToday(), -6)) },
-    { label: L.presetLast30Days, range: () => rolling(shiftDays(startOfToday(), -29)) },
+    { label: L.presetYesterday, range: () => { const y = toISO(addDays(startOfToday(), -1)); return { start: y, end: y }; } },
+    { label: L.presetLast7Days, range: () => rolling(addDays(startOfToday(), -6)) },
+    { label: L.presetLast30Days, range: () => rolling(addDays(startOfToday(), -29)) },
     { label: L.presetThisMonth, range: (cal) => (cal === 'hebrew' ? hebThisMonthSpan() : gregThisMonthSpan()) },
     { label: L.presetLastMonth, range: (cal) => (cal === 'hebrew' ? hebLastMonthSpan() : gregLastMonthSpan()) },
     { label: L.presetThisYear, range: (cal) => rolling(cal === 'hebrew' ? hebSameDayLastYear() : gregSameDayLastYear()) },
@@ -1372,11 +1488,6 @@ function builtinPresets(L: PickerLabels): RangePreset[] {
   ];
 }
 
-function ce(tag: string, cls?: string): HTMLElement {
-  const e = document.createElement(tag);
-  if (cls) e.className = cls;
-  return e;
-}
 function range(a: number, b: number): number[] {
   const out: number[] = [];
   for (let i = a; i <= b; i++) out.push(i);
@@ -1416,15 +1527,15 @@ function stepper(
   min: number,
   max: number
 ): HTMLElement {
-  const col = ce('div', 'hdp-time-spin');
-  const up = ce('button', 'hdp-time-step') as HTMLButtonElement;
+  const col = el('div', 'hdp-time-spin');
+  const up = el('button', 'hdp-time-step');
   up.type = 'button';
   up.textContent = '\u25B2';
   up.onclick = (e) => { e.stopPropagation(); step(1); };
-  const val = ce('input', 'hdp-time-val') as HTMLInputElement;
+  const val = el('input', 'hdp-time-val');
   val.type = 'text';
   val.inputMode = 'numeric';
-  val.value = String(value).padStart(2, '0');
+  val.value = pad2(value);
   val.onclick = (e) => e.stopPropagation();
   val.onchange = (e) => {
     e.stopPropagation();
@@ -1433,7 +1544,7 @@ function stepper(
     n = Math.max(min, Math.min(max, n));
     setVal(n);
   };
-  const down = ce('button', 'hdp-time-step') as HTMLButtonElement;
+  const down = el('button', 'hdp-time-step');
   down.type = 'button';
   down.textContent = '\u25BC';
   down.onclick = (e) => { e.stopPropagation(); step(-1); };
@@ -1444,18 +1555,21 @@ function stepper(
 }
 
 function buildNativeTime(get: () => string, set: (t: string) => void, withSec = false): HTMLElement {
-  const wrap = ce('div', 'hdp-time hdp-time-native');
-  const inp = ce('input', 'hdp-time-input') as HTMLInputElement;
+  const wrap = el('div', 'hdp-time hdp-time-native');
+  const inp = el('input', 'hdp-time-input');
   inp.type = 'time';
   inp.step = withSec ? '1' : '60'; // step=1 makes the OS control expose seconds
-  const [h, m, s] = (get() || '00:00').split(':');
-  const p = (x: string | undefined) => (x || '00').padStart(2, '0');
-  inp.value = withSec ? `${p(h)}:${p(m)}:${p(s)}` : `${p(h)}:${p(m)}`;
+  inp.value = formatTime(...parseTime(get()), withSec);
   inp.onclick = (e) => e.stopPropagation();
   inp.onchange = (e) => { e.stopPropagation(); if (inp.value) set(inp.value); };
   wrap.appendChild(inp);
   return wrap;
 }
+
+const CLOCK_ICON =
+  '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"' +
+  ' stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/>' +
+  '<path d="M12 7v5l3 2"/></svg>';
 
 function btn(cls: string, text: string, onClick: () => void): HTMLButtonElement {
   const b = document.createElement('button');

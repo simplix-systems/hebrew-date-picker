@@ -4,6 +4,59 @@ All notable changes to **hebrew-datepicker** are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and the
 [Keep a Changelog](https://keepachangelog.com/) format.
 
+## [1.15.0] — 2026-12-28
+
+### Changed — check these when upgrading
+- **The popup always opens inside the window.** It used to stick out where the
+  page could scroll to it; now it gets shorter and scrolls inside, opened on the
+  day grid. To show the whole grid it may slide over its field (not over a
+  typeable one).
+- **A pick that closes the popup fades it out** (0.4 s) with the pick marked, so
+  the user sees what was taken. `onClose` and the value come at once, as before;
+  the fading copy takes no clicks. Not with `prefers-reduced-motion`.
+- **"Today" closes a single-date popup** like a click on the day does
+  (`closeOnSelect`, no `time`).
+- New labels `hour`, `minute`, `second` (they replace the English "min" / "sec"
+  beside the analog clock, and name the time controls for screen readers).
+
+### Added
+- `closeOnAdjust`: whether moving one end of a complete range closes the popup.
+  Default: the same as `closeOnSelect`.
+- A popup too short for its content opens scrolled to the day grid, and with `time`
+  shows a clock button that scrolls to the time control. New label: `pickTime`.
+  The quick ranges stay in view beside the scrolling calendars.
+- Years view: typing a year goes to it — digits (`2027`) or Hebrew letters
+  (`תשפז`, in the millennium on screen) — and the mouse wheel turns the blocks.
+- Analog clock: drag the hand; arrow keys, PageUp / PageDown, Home / End and Enter
+  on the dial; the −/+ stepper and its type-in for the hours too.
+- `parseHebYear(text)`: a year in Hebrew letters → its number.
+
+### Fixed
+- Clicking the field's `<label>` (or its empty area) while the popup was open
+  closed it and opened it again at once.
+- Analog clock: a minute between two numbers (07) lit the number next to it as
+  well, and a click near a number picked that number instead of the exact minute.
+- Years view: a long Hebrew year ("תתקפ״ז") ran over its neighbours.
+- Range with times on one day: when the start time was set after the end time, the
+  value handed back by the app swapped the two controls under the user's hands.
+- Web Component: a cleared value came back when the element was moved in the page.
+- A month and year too long for the header row ("אדר ב׳" beside a long year, in a
+  narrow calendar) get a smaller font instead of being cut with "…".
+- A short popup that scrolls inside no longer jumps back to its top when its
+  content changes size.
+- Keyboard: changing the time, or switching the Hebrew / Gregorian tab, no longer
+  drops the focus (the next Tab then closed the popup).
+- Double-clicking a greyed day of the next / previous month picked another day.
+- Range of months / years: a month that was an end stayed marked after the end
+  moved, and the quick ranges reported a day inside the month instead of its first.
+- Typeable field: Enter submits the form when the calendar is closed and nothing
+  was typed. Text being typed is not replaced when the page language changes.
+- Coming back to the browser window no longer reopens the calendar.
+- Inline calendar: a day marked with the arrow keys but not picked goes back to the
+  value when the focus leaves.
+- Range: when one month has 6 rows and the other 5, what is under the two calendars
+  (the matching date, the time) now lines up.
+
 ## [1.14.0] — 2026-12-23
 
 ### Changed — check these when upgrading

@@ -79,6 +79,8 @@
   export let rangeBehavior = undefined;
   /** @type {Options['emitPartial']} */
   export let emitPartial = undefined;
+  /** @type {Options['closeOnAdjust']} */
+  export let closeOnAdjust = undefined;
   /** @type {Options['singleDayRange']} */
   export let singleDayRange = undefined;
   /** @type {Options['appendTo']} */
@@ -113,7 +115,7 @@
     displayCalendar, openOnInputClick, iconOnly, allowInput,
     time, seconds, timeFormat, timeStyle,
     lang, locale, rounded, headerBorder, primaryColor, theme, size, compact,
-    closeOnSelect, rangeBehavior, emitPartial, singleDayRange, labels
+    closeOnSelect, rangeBehavior, emitPartial, closeOnAdjust, singleDayRange, labels
   };
   $: live = {
     disabled, readonly, presets, disabledDates, isDateDisabled, appendTo, zIndex,

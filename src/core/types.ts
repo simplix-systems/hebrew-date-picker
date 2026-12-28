@@ -143,6 +143,12 @@ export interface PickerLabels {
   openPicker: string;
   /** Accessible name of the popup itself. */
   popupTitle: string;
+  /** The button that scrolls a short popup to its time control. */
+  pickTime: string;
+  /** Names of the time controls (accessible names; the unit beside the clock's stepper). */
+  hour: string;
+  minute: string;
+  second: string;
   /** Quick-range preset labels (range-mode sidebar, `presets` option). */
   presetToday: string;
   presetYesterday: string;
@@ -264,6 +270,11 @@ export interface PickerOptions {
    * use `onRangeStart` to know about the first click.
    */
   emitPartial?: boolean;
+  /**
+   * Range mode, `rangeBehavior: 'adjust'`: close the popup after a click that moved
+   * one end of a complete range. Default: the same as `closeOnSelect`.
+   */
+  closeOnAdjust?: boolean;
   /**
    * Range mode: closing the popup (or pressing OK) after picking only one day takes
    * that day as both ends. Default false — the unfinished range is dropped. Esc

@@ -13,6 +13,7 @@ import {
   hebMonthName,
   hebToGreg
 } from './hebrew';
+import { addDays, pad2 } from './dates';
 import type { HebrewParts, JewishEvent } from './types';
 
 /** Event names are Hebrew whatever the UI locale is. */
@@ -129,43 +130,21 @@ export function getHoliday(
     if (d && d[p.day]) holiday = d[p.day];
   }
 
-  if (date.getDay() === 6) {
-    // On Shabbat the fast is not observed; revert to Shabbat display.
-    if (
-      (p.month === 'Tishri' && p.day === 3) ||
-      (p.month === 'Tamuz' && p.day === 17) ||
-      (p.month === 'Av' && p.day === 9) ||
-      ((p.month === 'Adar' || p.month === 'Adar II') && p.day === 13)
-    ) {
-      holiday = null;
-    }
-  } else {
-    if (date.getDay() === 0) {
-      // Sunday postponements
-      if (p.month === 'Tishri' && p.day === 4) {
-        const prev = new Date(date);
-        prev.setDate(prev.getDate() - 1);
-        if (prev.getDay() === 6) return { name: 'צום גדליה (נדחה)', type: 'fast' };
-      }
-      if (p.month === 'Tamuz' && p.day === 18) {
-        const prev = new Date(date);
-        prev.setDate(prev.getDate() - 1);
-        if (prev.getDay() === 6) return { name: 'י״ז בתמוז (נדחה)', type: 'fast' };
-      }
-      if (p.month === 'Av' && p.day === 10) {
-        const prev = new Date(date);
-        prev.setDate(prev.getDate() - 1);
-        if (prev.getDay() === 6) return { name: 'תשעה באב (נדחה)', type: 'fast' };
-      }
-    }
-    if (date.getDay() === 4) {
-      // Taanit Esther brought forward to Thursday 11 Adar when 13 is Shabbat.
-      if ((p.month === 'Adar' || p.month === 'Adar II') && p.day === 11) {
-        const d13 = new Date(date);
-        d13.setDate(d13.getDate() + 2);
-        if (d13.getDay() === 6) return { name: 'תענית אסתר (מוקדם)', type: 'fast' };
-      }
-    }
+  const on = (month: string, day: number): boolean => p.month === month && p.day === day;
+  const adar = p.month === 'Adar' || p.month === 'Adar II';
+  const weekday = date.getDay();
+  if (weekday === 6) {
+    // A fast is not kept on Shabbat: the day shows as a Shabbat, and the fast
+    // moves (below).
+    if (on('Tishri', 3) || on('Tamuz', 17) || on('Av', 9) || (adar && p.day === 13)) holiday = null;
+  } else if (weekday === 0) {
+    // … to the Sunday right after it,
+    if (on('Tishri', 4)) return { name: 'צום גדליה (נדחה)', type: 'fast' };
+    if (on('Tamuz', 18)) return { name: 'י״ז בתמוז (נדחה)', type: 'fast' };
+    if (on('Av', 10)) return { name: 'תשעה באב (נדחה)', type: 'fast' };
+  } else if (weekday === 4 && adar && p.day === 11) {
+    // … except the Fast of Esther, brought forward to the Thursday before.
+    return { name: 'תענית אסתר (מוקדם)', type: 'fast' };
   }
   return holiday;
 }
@@ -178,8 +157,7 @@ export function getRoshChodesh(date: Date): JewishEvent | null {
     return { name: 'ראש חודש ' + hebMonthName(date, NAMES_LOCALE), type: 'roshchodesh' };
   }
   if (p.day === 30) {
-    const next = new Date(date);
-    next.setDate(next.getDate() + 1);
+    const next = addDays(date, 1);
     const np = gregToHebParts(next);
     if (np.day === 1 && np.month !== 'Tishri') {
       return { name: 'ראש חודש ' + hebMonthName(next, NAMES_LOCALE), type: 'roshchodesh' };
@@ -199,9 +177,6 @@ const PARASHOT: (string | null)[] = [
   'האזינו', 'וזאת הברכה'
 ];
 
-function pad2(n: number): string {
-  return String(n).padStart(2, '0');
-}
 function toISOlocal(date: Date): string {
   return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
 }

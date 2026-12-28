@@ -307,6 +307,53 @@ test("rangeBehavior 'restart' can be the app's default, and starts over on an in
   assert.deepEqual(picks, [['2026-06-12', '2026-06-14'], ['2026-06-02', '2026-06-04']]);
 });
 
+test('closeOnAdjust: moving one end of a complete range closes like closeOnSelect, or stays open', () => {
+  const closes = setup(RANGE, 'open');
+  day(document.body, '2026-06-12').click();
+  assert.deepEqual([closes.picks, closes.closed], [[['2026-06-12', '2026-06-20']], ['select']]);
+
+  const stays = setup({ ...RANGE, closeOnAdjust: false }, 'open');
+  day(document.body, '2026-06-12').click();
+  day(document.body, '2026-06-18', 1).click();
+  assert.deepEqual(stays.picks, [['2026-06-12', '2026-06-20'], ['2026-06-12', '2026-06-18']]);
+  assert.deepEqual(stays.closed, [], 'the end moved too, and the popup is still open');
+  stays.picker.close();
+
+  const first = setup({ ...EMPTY, closeOnAdjust: false }, 'open');
+  day(document.body, '2026-06-12').click();
+  day(document.body, '2026-06-14').click();
+  assert.deepEqual(first.closed, ['select'], 'completing a new range still closes');
+
+  const only = setup({ ...RANGE, closeOnSelect: false, closeOnAdjust: true }, 'open');
+  day(document.body, '2026-06-12').click();
+  assert.deepEqual(only.closed, ['select']);
+});
+
+test('inline: a day marked with the arrows goes back to the value when the focus leaves', () => {
+  const { host, picks } = setup({ ...G, value: '2026-06-10' });
+  const selected = () => host.querySelector('.hdp-cell.is-selected').dataset.iso;
+  key(host.querySelector('.hdp-cal'), 'ArrowDown');
+  assert.equal(selected(), '2026-06-17');
+  host.querySelector('.hdp').dispatchEvent(new window.Event('focusout', { bubbles: true }));
+  assert.equal(selected(), '2026-06-10');
+  key(host.querySelector('.hdp-cal'), 'ArrowDown');
+  key(host.querySelector('.hdp-cal'), 'Enter');
+  host.querySelector('.hdp').dispatchEvent(new window.Event('focusout', { bubbles: true }));
+  assert.deepEqual([selected(), picks], ['2026-06-17', ['2026-06-17']], 'a picked day stays');
+});
+
+test('a range of months marks only its own ends, and presets give the first of the month', () => {
+  const { host, picks } = setup({ ...G, mode: 'range', precision: 'month', value: null, openOn: '2026-06-01', presets: true });
+  const cell = (col, i) => host.querySelectorAll('.hdp-col')[col].querySelectorAll('.hdp-mycell')[i];
+  cell(0, 0).click();
+  cell(0, 2).click();
+  cell(1, 4).click();
+  const marked = [...host.querySelectorAll('.hdp-col')[0].querySelectorAll('.hdp-mycell.is-selected')];
+  assert.equal(marked.length, 1, 'the month that was the end is no longer marked');
+  host.querySelector('.hdp-preset').click();
+  assert.match(picks.at(-1)[0], /-01$/);
+});
+
 test('half a range is reported only with emitPartial', () => {
   const quiet = setup(EMPTY);
   day(quiet.host, '2026-06-12').click();
@@ -563,4 +610,107 @@ test('text on the accent color is dark on a light accent and white on a dark one
     setup({ ...G, primaryColor }).host.querySelector('.hdp').style.getPropertyValue('--hdp-on-primary');
   assert.equal(on('#fde047'), '#111827');
   assert.equal(on('#1e3a8a'), '#ffffff');
+});
+
+// ===== Years view: typing and the wheel =====
+
+test('years view: typing a year goes to it — letters in the millennium on screen, or four digits', () => {
+  const heb = setup({ calendar: 'hebrew', value: '2026-06-10' }).host; // 5786
+  heb.querySelectorAll('.hdp-title .hdp-pill')[1].click();
+  const cal = heb.querySelector('.hdp-cal');
+  for (const k of 'תתקצט') key(cal, k);
+  assert.equal(heb.querySelector('.hdp-mycell.is-cursor').textContent, 'תתקצ״ט');
+  assert.equal(heb.querySelector('.hdp-typed').textContent, 'תתקצט');
+  assert.match(title(heb), /^ה׳תתק״פ/);
+  key(cal, 'Backspace');
+  assert.equal(heb.querySelector('.hdp-mycell.is-cursor').textContent, 'תתק״צ');
+  // the thousands typed too: another millennium
+  const other = setup({ calendar: 'hebrew', value: '2026-06-10' }).host;
+  other.querySelectorAll('.hdp-title .hdp-pill')[1].click();
+  for (const k of 'גתש') key(other.querySelector('.hdp-cal'), k);
+  assert.equal(other.querySelector('.hdp-mycell.is-cursor').textContent, 'ת״ש');
+  assert.match(title(other), /^ג׳ת״ש/);
+
+  const greg = setup({ ...G, value: '2026-06-10' }).host;
+  greg.querySelectorAll('.hdp-title .hdp-pill')[1].click();
+  const gcal = greg.querySelector('.hdp-cal');
+  for (const k of '199') key(gcal, k);
+  assert.equal(greg.querySelector('.hdp-mycell.is-cursor').textContent, '2026', 'three digits are not a year yet');
+  key(gcal, '9');
+  assert.equal(greg.querySelector('.hdp-mycell.is-cursor').textContent, '1999');
+  key(gcal, 'ת');
+  assert.equal(greg.querySelector('.hdp-typed').textContent, '1999', 'Hebrew letters mean nothing on the Gregorian calendar');
+});
+
+test('years view: the wheel turns a block of years, and only there', () => {
+  const { host } = setup({ ...G, value: '2026-06-10' });
+  const cal = host.querySelector('.hdp-cal');
+  const wheel = (deltaY) => {
+    const e = new window.WheelEvent('wheel', { deltaY, bubbles: true, cancelable: true });
+    cal.dispatchEvent(e);
+    return e.defaultPrevented;
+  };
+  assert.equal(wheel(100), false, 'the day view leaves the wheel to the page');
+  host.querySelectorAll('.hdp-title .hdp-pill')[1].click();
+  assert.equal(title(host), '2020 – 2039');
+  assert.equal(wheel(100), true);
+  assert.equal(title(host), '2040 – 2059');
+});
+
+// ===== The analog clock =====
+
+test('clock: a number picks the hour and shows the minutes; the keyboard steps any unit exactly', () => {
+  const { host, picks } = setup({ ...G, value: '2026-06-10T08:30', time: true, timeStyle: 'clock' });
+  const clock = host.querySelector('.hdp-clock');
+  const digits = () => [...clock.querySelectorAll('.hdp-clock-digit')].map((d) => d.textContent + (d.classList.contains('is-active') ? '*' : ''));
+  const dial = () => clock.querySelector('.hdp-clock-dial');
+  assert.deepEqual(digits(), ['08*', '30']);
+  clock.querySelector('.hdp-clock-num[data-v="14"]').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  assert.deepEqual(digits(), ['14', '30*']);
+  key(dial(), 'ArrowUp');
+  key(dial(), 'ArrowUp');
+  assert.deepEqual(digits(), ['14', '32*']);
+  assert.equal(picks.at(-1), '2026-06-10T14:32');
+  assert.equal(clock.querySelectorAll('.hdp-clock-num.is-active').length, 0, 'no number lights up for a minute between two of them');
+  assert.ok(clock.querySelector('.hdp-clock-seldot'));
+  // the hour, with the keyboard alone
+  clock.querySelector('.hdp-clock-digit').click();
+  key(dial(), 'ArrowDown');
+  assert.deepEqual(digits(), ['13*', '32']);
+  key(dial(), 'Enter');
+  assert.deepEqual(digits(), ['13', '32*']);
+  assert.equal(clock.querySelector('.hdp-clock-fine-label').textContent, 'דקות');
+  assert.equal(dial().getAttribute('aria-valuenow'), '32');
+});
+
+test('clock, 12-hour: the stepper takes a typed hour on the half of the day in use', () => {
+  const { host, picks } = setup({ ...G, value: '2026-06-10T15:05', time: true, timeStyle: 'clock', timeFormat: '12' });
+  const input = host.querySelector('.hdp-clock-fine-val');
+  assert.equal(input.value, '03');
+  input.value = '12';
+  input.dispatchEvent(new window.Event('change', { bubbles: true }));
+  assert.equal(picks.at(-1), '2026-06-10T12:05');
+});
+
+// ===== More =====
+
+test('"Today" closes a popup that closes on a pick', () => {
+  const first = setup(G, 'open');
+  action(document.body, 'היום').click();
+  assert.deepEqual(first.closed, ['select']);
+  assert.equal(first.picks.length, 1);
+  const keep = setup({ ...G, closeOnSelect: false }, 'open');
+  action(document.body, 'היום').click();
+  assert.equal(keep.picker.opened, true);
+});
+
+test('a range on one day is reported in the order of its times, and its echo changes nothing', () => {
+  const value = { start: '2026-06-10T09:00', end: '2026-06-10T17:00' };
+  const { host, picker, picks } = setup({ ...G, mode: 'range', time: true, value });
+  const hour = () => host.querySelector('.hdp-time-sel');
+  hour().value = '20'; // the start, moved past the end
+  hour().dispatchEvent(new window.Event('change', { bubbles: true }));
+  assert.deepEqual(picks.at(-1), ['2026-06-10T17:00', '2026-06-10T20:00']);
+  picker.setValue({ start: picks.at(-1)[0], end: picks.at(-1)[1] }); // what a model hands back
+  assert.equal(hour().value, '20', 'the control keeps what the user set');
 });

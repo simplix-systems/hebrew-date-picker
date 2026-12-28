@@ -98,6 +98,7 @@ export class HebrewDatePickerComponent
   @Input() labels?: Partial<PickerLabels>;
   @Input() rangeBehavior?: RangeBehavior;
   @Input() emitPartial?: boolean;
+  @Input() closeOnAdjust?: boolean;
   @Input() singleDayRange?: boolean;
   @Input() appendTo?: PickerOptions['appendTo'];
   @Input() zIndex?: number;

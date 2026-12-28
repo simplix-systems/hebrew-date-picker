@@ -16,7 +16,7 @@ export const OPTION_KEYS = [
   'displayCalendar', 'openOnInputClick', 'iconOnly', 'allowInput',
   'time', 'seconds', 'timeFormat', 'timeStyle',
   'lang', 'locale', 'rounded', 'headerBorder', 'primaryColor', 'theme', 'size', 'compact',
-  'closeOnSelect', 'rangeBehavior', 'emitPartial', 'singleDayRange', 'labels'
+  'closeOnSelect', 'rangeBehavior', 'emitPartial', 'closeOnAdjust', 'singleDayRange', 'labels'
 ] as const satisfies ReadonlyArray<keyof PickerOptions>;
 
 /** Options that change in place (`update()`), so an open calendar and typed text

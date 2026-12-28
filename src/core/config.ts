@@ -31,6 +31,10 @@ export const DEFAULT_LABELS: PickerLabels = {
   gregorianPreview: 'לועזי',
   openPicker: 'פתיחת לוח השנה',
   popupTitle: 'לוח שנה',
+  pickTime: 'בחירת שעה',
+  hour: 'שעות',
+  minute: 'דקות',
+  second: 'שניות',
   presetToday: 'היום',
   presetYesterday: 'אתמול',
   presetLast7Days: '7 הימים האחרונים',
@@ -64,6 +68,10 @@ export const DEFAULT_LABELS_EN: PickerLabels = {
   gregorianPreview: 'Gregorian',
   openPicker: 'Open the calendar',
   popupTitle: 'Calendar',
+  pickTime: 'Pick a time',
+  hour: 'Hours',
+  minute: 'Minutes',
+  second: 'Seconds',
   presetToday: 'Today',
   presetYesterday: 'Yesterday',
   presetLast7Days: 'Last 7 days',
@@ -127,7 +135,7 @@ function state(): ConfigState {
   return (g[STATE_KEY] ??= { settings: defaultSettings(), labels: {} });
 }
 
-const isHebrewLocale = (locale: string): boolean => /^(he|iw)\b/i.test(locale);
+export const isHebrewLocale = (locale: string): boolean => /^(he|iw)\b/i.test(locale);
 
 /**
  * Merge partial settings into the global config. Call once at app startup.

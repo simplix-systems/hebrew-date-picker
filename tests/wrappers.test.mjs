@@ -243,3 +243,11 @@ test('Web Component: field attributes, properties, and events that do not bubble
   assert.strictEqual(el.value, null);
   assert.deepEqual(log, [['open', null], ['close', 'select'], ['clear', null]]);
 });
+
+test('Web Component: a cleared value stays cleared when the element is moved in the page', () => {
+  const el = wc('calendar="gregorian" value="2026-06-10"');
+  el.value = null;
+  hostEl().appendChild(el);
+  assert.equal(el.value, null);
+  assert.equal(el.querySelector('.is-selected'), null);
+});
