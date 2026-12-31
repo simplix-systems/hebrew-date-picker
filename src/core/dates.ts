@@ -70,16 +70,18 @@ export function clampToMin(d: Date): Date {
 }
 
 /** A month by its number, its name or both, as `format` says. */
-export function monthText(n: number, name: string, format: MonthFormat = 'name'): string {
-  if (format === 'number') return pad2(n);
-  return format === 'number-name' ? `${pad2(n)} ${name}` : name;
+export function monthText(n: number, name: string, format: MonthFormat = 'name', leadingZero = true): string {
+  const num = leadingZero ? pad2(n) : String(n);
+  if (format === 'number') return num;
+  return format === 'number-name' ? `${num} ${name}` : name;
 }
 
 /** The 12 Gregorian months: names ("פברואר"), numbers ("02") or both, with a short
- * name ("02 פבר"). Default locale: the global config's. */
+ * name ("02 פבר"; "2 פבר" without `leadingZero`). Default locale: the global config's. */
 export function gregMonthNames(
   locale: string = getGlobalConfig().locale,
-  format: MonthFormat = 'name'
+  format: MonthFormat = 'name',
+  leadingZero = true
 ): string[] {
   const short = format === 'number-name';
   // Intl's short Hebrew names are uneven ("ינו׳", "מרץ", "יוני"); ours are three letters.
@@ -87,7 +89,7 @@ export function gregMonthNames(
   const fmt = new Intl.DateTimeFormat(locale, { month: short && !cut ? 'short' : 'long' });
   return Array.from({ length: 12 }, (_, i) => {
     const name = fmt.format(new Date(2021, i, 1));
-    return monthText(i + 1, cut ? name.slice(0, 3) : name, format);
+    return monthText(i + 1, cut ? name.slice(0, 3) : name, format, leadingZero);
   });
 }
 

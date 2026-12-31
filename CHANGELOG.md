@@ -4,6 +4,18 @@ All notable changes to **hebrew-datepicker** are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and the
 [Keep a Changelog](https://keepachangelog.com/) format.
 
+## [1.17.0] — 2026-12-31
+
+### Added
+- `monthLeadingZero` (default `true`): `false` writes month numbers without the
+  zero — 2, 2 פבר — on both calendars. Also a third argument of `gregMonthNames()`.
+
+### Fixed
+- The popup keeps exactly the same height between the day, months and years views,
+  in every size, with `compact` and `rounded`, and also from a six-week month.
+  (It moved by 3 to 17 pixels, or by a whole row from a six-week month.)
+  The default of `--hdp-head-extra` is now 47px.
+
 ## [1.16.0] — 2026-12-31
 
 ### Added

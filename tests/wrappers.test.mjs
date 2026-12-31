@@ -79,6 +79,9 @@ test('Web Component: the month formats are attributes', () => {
   host.innerHTML = '<hebrew-date-picker calendar="hebrew" value="2027-04-22" hebrew-month-format="number" hebrew-month-numbering="nisan" gregorian-month-format="number-name"></hebrew-date-picker>';
   assert.equal(host.querySelector('.hdp-pill').textContent, '01');
   assert.equal(host.querySelector('.hdp-sub').textContent, '04 אפר – 05 מאי 2027');
+  host.firstElementChild.setAttribute('month-leading-zero', 'false');
+  assert.equal(host.querySelector('.hdp-pill').textContent, '1');
+  host.firstElementChild.removeAttribute('month-leading-zero');
   host.firstElementChild.setAttribute('hebrew-month-format', 'number-name');
   assert.equal(host.querySelector('.hdp-pill').textContent, '01 ניסן');
 });

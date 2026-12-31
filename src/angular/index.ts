@@ -91,6 +91,7 @@ export class HebrewDatePickerComponent
   @Input() gregorianMonthFormat?: MonthFormat;
   @Input() hebrewMonthFormat?: MonthFormat;
   @Input() hebrewMonthNumbering?: HebrewMonthNumbering;
+  @Input() monthLeadingZero?: boolean;
   @Input() rounded?: boolean;
   @Input() headerBorder?: boolean;
   @Input() primaryColor?: string;

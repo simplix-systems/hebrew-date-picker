@@ -65,6 +65,8 @@
   export let hebrewMonthFormat = undefined;
   /** @type {Options['hebrewMonthNumbering']} */
   export let hebrewMonthNumbering = undefined;
+  /** @type {Options['monthLeadingZero']} */
+  export let monthLeadingZero = undefined;
   /** @type {Options['rounded']} */
   export let rounded = undefined;
   /** @type {Options['headerBorder']} */
@@ -120,7 +122,8 @@
     highlightShabbat, highlightHolidays, showParasha, showTooltips, outsideDays, diaspora,
     displayCalendar, openOnInputClick, iconOnly, allowInput,
     time, seconds, timeFormat, timeStyle,
-    lang, locale, gregorianMonthFormat, hebrewMonthFormat, hebrewMonthNumbering, rounded, headerBorder, primaryColor, theme, size, compact,
+    lang, locale, gregorianMonthFormat, hebrewMonthFormat, hebrewMonthNumbering, monthLeadingZero,
+    rounded, headerBorder, primaryColor, theme, size, compact,
     closeOnSelect, rangeBehavior, emitPartial, closeOnAdjust, singleDayRange, labels
   };
   $: live = {

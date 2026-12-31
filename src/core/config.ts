@@ -111,6 +111,7 @@ function defaultSettings(): Settings {
     gregorianMonthFormat: 'name',
     hebrewMonthFormat: 'name',
     hebrewMonthNumbering: 'tishrei',
+    monthLeadingZero: true,
     rounded: false,
     headerBorder: true,
     primaryColor: '',

@@ -64,6 +64,32 @@ test('gregorianMonthFormat: number, number with a three-letter name, or the name
   assert.equal(monthPill(at({ gregorianMonthFormat: 'other' })).textContent, 'פברואר', 'an unknown format: names');
 });
 
+test('monthLeadingZero: false writes 2 instead of 02, on both calendars', () => {
+  const at = (opts) => setup({ ...G, value: '2026-02-10', monthLeadingZero: false, ...opts }).host;
+  const both = { gregorianMonthFormat: 'number-name', hebrewMonthFormat: 'number-name' };
+  assert.equal(monthPill(at(both)).textContent, '2 פבר');
+  assert.equal(sub(at(both)), '5 שבט – 6 אדר ה׳תשפ״ו');
+  assert.equal(monthPill(at({ gregorianMonthFormat: 'number' })).textContent, '2');
+  assert.equal(monthPill(at({ gregorianMonthFormat: 'number' })).getAttribute('aria-label'), '2 פברואר');
+  assert.equal(sub(at({ calendar: 'hebrew', gregorianMonthFormat: 'number' })), '1/2026 – 2/2026');
+  assert.equal(monthPill(at({})).textContent, 'פברואר', 'names have no number');
+  setGlobalConfig({ monthLeadingZero: false });
+  assert.equal(monthPill(setup({ ...G, value: '2026-02-10', gregorianMonthFormat: 'number' }).host).textContent, '2');
+});
+
+test('the months and years grids take the height of the day grid they were opened from', () => {
+  const rows = (value) => {
+    const { host } = setup({ ...G, value });
+    monthPill(host).click();
+    const read = () => host.querySelector('.hdp-mygrid').style.getPropertyValue('--hdp-rows');
+    const months = read();
+    monthPill(host).click();
+    return [months, read()];
+  };
+  assert.deepEqual(rows('2026-02-10'), ['5', '5'], 'four weeks still take five rows');
+  assert.deepEqual(rows('2026-08-10'), ['6', '6']);
+});
+
 test('gregorianMonthFormat also shows on the Hebrew calendar, where Gregorian months appear', () => {
   const at = (gregorianMonthFormat, value) => sub(setup({ calendar: 'hebrew', value, gregorianMonthFormat }).host);
   // Shevat 5786 = 19 Jan - 17 Feb 2026; Tevet 5786 = 21 Dec 2025 - 18 Jan 2026

@@ -63,6 +63,7 @@ export const HebrewDatePicker = defineComponent({
     gregorianMonthFormat: { type: String as PropType<MonthFormat>, default: undefined },
     hebrewMonthFormat: { type: String as PropType<MonthFormat>, default: undefined },
     hebrewMonthNumbering: { type: String as PropType<HebrewMonthNumbering>, default: undefined },
+    monthLeadingZero: optionalBoolean,
     rounded: optionalBoolean,
     headerBorder: optionalBoolean,
     primaryColor: { type: String, default: undefined },

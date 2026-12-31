@@ -220,6 +220,7 @@ Every option works as a prop (Vue/React/Svelte/Angular) and as a `DatePicker` co
 | `gregorianMonthFormat` | `'name' \| 'number' \| 'number-name'` | `'name'` | How the Gregorian months are written in the calendar, see [Month formats](#month-formats). |
 | `hebrewMonthFormat` | `'name' \| 'number' \| 'number-name'` | `'name'` | The same for the Hebrew months, set separately. |
 | `hebrewMonthNumbering` | `'tishrei' \| 'nisan'` | `'tishrei'` | Which Hebrew month is number 1. |
+| `monthLeadingZero` | `boolean` | `true` | Month numbers below 10 with a leading zero: `true` gives 02 / 02 Feb, `false` gives 2 / 2 Feb. For both calendars. |
 | `rounded` | `boolean` | `false` | Circular day cells instead of square. |
 | `headerBorder` | `boolean` | `true` | Draw a border around the header nav arrows and month/year pills. Set `false` for a borderless header (nothing else changes). |
 | `primaryColor` | `string` | — | Accent color for the confirm button & selected day (any CSS color). |
@@ -312,6 +313,7 @@ Blocked days can't be clicked, typed, pasted or picked from the keyboard. A rang
 
 - Each option covers its own months wherever the calendar shows them: the header, the month grid, the line under the header, and the preview of a month picker. The text in the field and the value don't change.
 - Next to a number, a Gregorian name is short: its first three letters in Hebrew, the locale's short name elsewhere. Hebrew month names stay whole.
+- `monthLeadingZero: false` (`:month-leading-zero="false"`) drops the zero: 2, 2 פבר, 2/2026.
 - Hebrew months count from Tishrei, in the order of the grid. After Adar they are one higher in a leap year: Nisan is 07, or 08. With `hebrewMonthNumbering: 'nisan'`, Nisan is always 01, Tishrei 07, Adar (and Adar I) 12 and Adar II 13.
 - A month shown by its number keeps its full name for screen readers, and as a tooltip in the month grid.
 
@@ -398,7 +400,7 @@ export default defineNuxtPlugin(() => {
 
 `getGlobalConfig()` returns the current snapshot; `resetGlobalConfig()` restores library defaults.
 
-**Can be set globally:** `calendar`, `displayCalendar`, `lang`, `locale`, `labels`, `size`, `primaryColor`, `gregorianMonthFormat`, `hebrewMonthFormat`, `hebrewMonthNumbering`, `rounded`, `headerBorder`, `compact`, `outsideDays`, `diaspora`, `highlightShabbat`, `highlightHolidays`, `showParasha`, `showTooltips`, `time`, `seconds`, `timeFormat`, `timeStyle`, `closeOnSelect`, `rangeBehavior`, `singleDayRange`, `emitPartial`, `zIndex`.
+**Can be set globally:** `calendar`, `displayCalendar`, `lang`, `locale`, `labels`, `size`, `primaryColor`, `gregorianMonthFormat`, `hebrewMonthFormat`, `hebrewMonthNumbering`, `monthLeadingZero`, `rounded`, `headerBorder`, `compact`, `outsideDays`, `diaspora`, `highlightShabbat`, `highlightHolidays`, `showParasha`, `showTooltips`, `time`, `seconds`, `timeFormat`, `timeStyle`, `closeOnSelect`, `rangeBehavior`, `singleDayRange`, `emitPartial`, `zIndex`.
 
 Everything else (such as `value`, `mode`, `min` / `max`, `presets`, `theme`) is set on each picker.
 
@@ -491,7 +493,7 @@ formatValue({ start: '2026-06-01', end: '2026-06-30' }, { calendar: 'gregorian' 
 | `getHoliday(date, { diaspora })`, `getRoshChodesh(date)` | `{ name, type }` or `null`. |
 | `getParasha(date, { diaspora })` | The weekly portion of a Shabbat, or `null`. |
 | `getDayEvents(date, { diaspora })` | Everything on that day, as a list. |
-| `gregMonthNames(locale, format)` | The 12 Gregorian months, as names or in another [month format](#month-formats). |
+| `gregMonthNames(locale, format, leadingZero)` | The 12 Gregorian months, as names or in another [month format](#month-formats). |
 | `resolveLang(lang, element)`, `resolveLocale(lang)`, `langPreset(lang)` | The language `'auto'` gives, and the locale and texts of a language. |
 | `DEFAULT_LABELS`, `DEFAULT_LABELS_EN`, `MIN_DATE`, `MIN_ISO` | The built-in texts, and the earliest supported day. |
 

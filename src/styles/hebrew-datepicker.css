@@ -27,7 +27,8 @@
   --hdp-row-h: 50px;
   /* Extra height (subtitle + weekday header) the day view has over the
      months/years views — reserved in those views so the popup never jumps. */
-  --hdp-head-extra: 50px;
+  --hdp-head-extra: 47px;
+  --hdp-gap: 3px; /* between the day cells */
 
   box-sizing: border-box;
   background: var(--hdp-bg);
@@ -169,7 +170,8 @@
 }
 /* A fixed size, not the site's: the row has a fixed width, and a larger inherited
    font would push the text out of the buttons. */
-.hdp-title-text, .hdp-pill { font: inherit; font-size: 14px; font-weight: 600; white-space: nowrap; }
+.hdp-title-text, .hdp-pill { font: inherit; font-size: 14px; font-weight: 600; line-height: 19px; white-space: nowrap; }
+.hdp-title-text { padding: 5px 0; border: 1px solid transparent; } /* as tall as a pill */
 .hdp-pill {
   background: var(--hdp-bg); color: var(--hdp-text); border: 1px solid var(--hdp-border);
   border-radius: var(--hdp-radius-sm); padding: 5px 7px; cursor: pointer;
@@ -181,20 +183,20 @@
 .hdp-ltr .hdp-pill { padding: 5px 6px; font-size: 13px; }
 .hdp-pill:hover { background: var(--hdp-primary-soft); border-color: var(--hdp-primary); }
 
-.hdp-sub { font-size: 11px; color: var(--hdp-muted); text-align: center; padding: 2px 0 6px; flex: 0 0 auto; min-height: 22px; }
+.hdp-sub { font-size: 11px; color: var(--hdp-muted); text-align: center; padding: 2px 0 6px; flex: 0 0 auto; height: 23px; line-height: 15px; }
 
 /* Weekday header + day grid */
 .hdp-weekdays {
-  display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; flex: 0 0 auto;
+  display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: var(--hdp-gap); flex: 0 0 auto;
 }
-.hdp-wd { text-align: center; font-size: 12px; font-weight: 600; color: var(--hdp-muted); padding: 4px 0; }
+.hdp-wd { text-align: center; font-size: 12px; font-weight: 600; color: var(--hdp-muted); padding: 4px 0; line-height: 16px; }
 .hdp-grid {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
   grid-auto-rows: var(--hdp-row-h); /* fixed row height: 5 rows normally, 6 when the month overflows */
-  gap: 3px;
+  gap: var(--hdp-gap);
   padding-top: 2px;
-  min-height: calc(var(--hdp-row-h) * 5);
+  min-height: calc((var(--hdp-row-h) + var(--hdp-gap)) * 5 - var(--hdp-gap) + 2px);
   flex: 0 0 auto;
 }
 .hdp-cell {
@@ -282,15 +284,15 @@
 .hdp-evt-fast .hdp-dot { background: #6b7280; }
 .hdp-evt-roshchodesh .hdp-dot { background: #2563eb; }
 
-/* months / years sub-grid — sized to match a 5-row day view (incl. the day
-   view's subtitle + weekday header) so the popup never jumps between views. */
+/* months / years sub-grid — as tall as the day view it was opened from (its rows
+   in --hdp-rows, plus its subtitle + weekday header), so the popup never jumps. */
 .hdp-mygrid {
   display: grid;
   grid-auto-rows: 1fr;
   gap: 6px;
   padding-top: 4px;
   flex: 0 0 auto;
-  min-height: calc(var(--hdp-row-h) * 5 + var(--hdp-head-extra));
+  min-height: calc((var(--hdp-row-h) + var(--hdp-gap)) * var(--hdp-rows, 5) - var(--hdp-gap) + 2px + var(--hdp-head-extra));
 }
 /* a year being typed in the years view, shown over the grid */
 .hdp-mygrid { position: relative; }
@@ -462,7 +464,7 @@
 }
 
 /* ----- size variants: change only the per-row height (everything follows) ----- */
-.hdp.hdp-size-sm { --hdp-row-h: 34px; --hdp-head-extra: 44px; font-size: 12px; }
+.hdp.hdp-size-sm { --hdp-row-h: 34px; font-size: 12px; }
 .hdp.hdp-size-sm .hdp-col { width: 210px; }
 .hdp.hdp-size-sm .hdp-mycell { font-size: 12.5px; }
 .hdp.hdp-size-sm .hdp-gem { font-size: 11px; }
@@ -472,7 +474,8 @@
 /* smaller header controls so nothing overflows the narrow sm frame */
 .hdp.hdp-size-sm .hdp-nav { width: 24px; height: 26px; font-size: 15px; }
 .hdp.hdp-size-sm .hdp-nav-year { width: 20px; font-size: 13px; }
-.hdp.hdp-size-sm .hdp-title-text { font-size: 12px; }
+.hdp.hdp-size-sm .hdp-title-text { padding: 4px 0; font-size: 12px; }
+.hdp.hdp-size-sm .hdp-title-text, .hdp.hdp-size-sm .hdp-pill { line-height: 16px; }
 .hdp.hdp-size-sm .hdp-pill { padding: 4px 5px; font-size: 12px; }
 .hdp.hdp-size-sm .hdp-head, .hdp.hdp-size-sm .hdp-title { gap: 2px; }
 .hdp.hdp-size-sm.hdp-ltr .hdp-pill { padding: 4px; font-size: 11.5px; }
@@ -482,7 +485,8 @@
 .hdp.hdp-size-lg .hdp-mycell { font-size: 17px; }
 .hdp.hdp-size-lg:not(.hdp-ltr) .hdp-pill, .hdp.hdp-size-lg .hdp-title-text { font-size: 16px; }
 .hdp.hdp-size-lg.hdp-ltr .hdp-pill { font-size: 15px; }
-.hdp.hdp-compact { --hdp-row-h: 42px; --hdp-head-extra: 28px; }
+.hdp.hdp-size-lg .hdp-title-text, .hdp.hdp-size-lg .hdp-pill { line-height: 21px; }
+.hdp.hdp-compact { --hdp-row-h: 42px; --hdp-head-extra: 24px; }
 .hdp.hdp-compact .hdp-mycell { font-size: 14px; }
 /* compact never makes a size taller */
 .hdp.hdp-size-sm.hdp-compact { --hdp-row-h: 30px; }
@@ -491,7 +495,7 @@
 /* ----- rounded (circular) day cells ----- */
 /* A true circle: the cell is a square sized to the SMALLER of its column width
    and the row height, centred in the cell. Tight gaps (circles don't need air). */
-.hdp.hdp-rounded .hdp-grid { gap: 1px; }
+.hdp.hdp-rounded { --hdp-gap: 1px; }
 .hdp.hdp-rounded .hdp-cell {
   border-radius: 50%;
   aspect-ratio: 1 / 1;

@@ -52,6 +52,7 @@ interface Resolved {
   gregorianMonthFormat: MonthFormat;
   hebrewMonthFormat: MonthFormat;
   hebrewMonthNumbering: HebrewMonthNumbering;
+  monthLeadingZero: boolean;
   rounded: boolean;
   headerBorder: boolean;
   primaryColor: string;
@@ -203,6 +204,7 @@ export class DatePicker {
       gregorianMonthFormat: options.gregorianMonthFormat ?? g.gregorianMonthFormat,
       hebrewMonthFormat: options.hebrewMonthFormat ?? g.hebrewMonthFormat,
       hebrewMonthNumbering: options.hebrewMonthNumbering ?? g.hebrewMonthNumbering,
+      monthLeadingZero: options.monthLeadingZero ?? g.monthLeadingZero,
       rounded: options.rounded ?? g.rounded,
       headerBorder: options.headerBorder ?? g.headerBorder,
       primaryColor: options.primaryColor ?? g.primaryColor,
@@ -1016,6 +1018,7 @@ export class DatePicker {
       gregorianMonthFormat: this.opt.gregorianMonthFormat,
       hebrewMonthFormat: this.opt.hebrewMonthFormat,
       hebrewMonthNumbering: this.opt.hebrewMonthNumbering,
+      monthLeadingZero: this.opt.monthLeadingZero,
       highlightShabbat: this.opt.highlightShabbat,
       highlightHolidays: this.opt.highlightHolidays,
       showParasha: this.opt.showParasha,

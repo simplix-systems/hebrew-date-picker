@@ -215,6 +215,7 @@ new DateInput({ value: '2026-06-16' }).attach({
 | `gregorianMonthFormat` | `'name' \| 'number' \| 'number-name'` | `'name'` | איך נכתבים החודשים הלועזיים בלוח, ראו [תצוגת חודשים](#תצוגת-חודשים). |
 | `hebrewMonthFormat` | `'name' \| 'number' \| 'number-name'` | `'name'` | אותו דבר לחודשים העבריים, בנפרד. |
 | `hebrewMonthNumbering` | `'tishrei' \| 'nisan'` | `'tishrei'` | איזה חודש עברי הוא מספר 1. |
+| `monthLeadingZero` | `boolean` | `true` | אפס מוביל במספרי חודש קטנים מ-10: `true` נותן 02 / 02 פבר, `false` נותן 2 / 2 פבר. לשני הלוחות. |
 | `rounded` | `boolean` | `false` | תאי ימים עגולים במקום מרובעים. |
 | `headerBorder` | `boolean` | `true` | מסגרת סביב חיצי הניווט וה-pills של הכותרת. `false` = כותרת ללא מסגרת (שום דבר אחר לא משתנה). |
 | `showTooltips` | `boolean` | `true` | טולטיפ של קיצורי מקלדת על הפקדים. |
@@ -313,6 +314,7 @@ const isDateDisabled = (iso) => {
 
 - כל אפשרות חלה על החודשים שלה בכל מקום שהלוח מציג אותם: הכותרת, רשת החודשים, השורה שמתחת לכותרת, והתצוגה המקדימה בבורר חודשים. הטקסט שבשדה והערך לא משתנים.
 - ליד מספר, השם הלועזי מקוצר: שלוש האותיות הראשונות בעברית, והשם המקוצר של השפה בשפות אחרות. שמות החודשים העבריים נשארים מלאים.
+- `monthLeadingZero: false` (`:month-leading-zero="false"`) מוריד את האפס: 2, ‏2 פבר, ‏2/2026.
 - החודשים העבריים נספרים מתשרי, לפי הסדר ברשת. אחרי אדר המספר גדול באחד בשנה מעוברת: ניסן הוא 07, או 08. עם `hebrewMonthNumbering: 'nisan'` ניסן הוא תמיד 01, תשרי 07, אדר (וגם אדר א׳) 12 ואדר ב׳ 13.
 - חודש שמוצג במספר שומר על השם המלא לקוראי מסך, וגם כטולטיפ ברשת החודשים.
 
@@ -398,7 +400,7 @@ export default defineNuxtPlugin(() => {
 
 ‏`getGlobalConfig()` מחזיר את ההגדרות הנוכחיות; ‏`resetGlobalConfig()` מאפס לברירות המחדל.
 
-**אפשר לקבוע גלובלית:** `calendar`, ‏`displayCalendar`, ‏`lang`, ‏`locale`, ‏`labels`, ‏`size`, ‏`primaryColor`, ‏`gregorianMonthFormat`, ‏`hebrewMonthFormat`, ‏`hebrewMonthNumbering`, ‏`rounded`, ‏`headerBorder`, ‏`compact`, ‏`outsideDays`, ‏`diaspora`, ‏`highlightShabbat`, ‏`highlightHolidays`, ‏`showParasha`, ‏`showTooltips`, ‏`time`, ‏`seconds`, ‏`timeFormat`, ‏`timeStyle`, ‏`closeOnSelect`, ‏`rangeBehavior`, ‏`singleDayRange`, ‏`emitPartial`, ‏`zIndex`.
+**אפשר לקבוע גלובלית:** `calendar`, ‏`displayCalendar`, ‏`lang`, ‏`locale`, ‏`labels`, ‏`size`, ‏`primaryColor`, ‏`gregorianMonthFormat`, ‏`hebrewMonthFormat`, ‏`hebrewMonthNumbering`, ‏`monthLeadingZero`, ‏`rounded`, ‏`headerBorder`, ‏`compact`, ‏`outsideDays`, ‏`diaspora`, ‏`highlightShabbat`, ‏`highlightHolidays`, ‏`showParasha`, ‏`showTooltips`, ‏`time`, ‏`seconds`, ‏`timeFormat`, ‏`timeStyle`, ‏`closeOnSelect`, ‏`rangeBehavior`, ‏`singleDayRange`, ‏`emitPartial`, ‏`zIndex`.
 
 כל השאר (כמו `value`, ‏`mode`, ‏`min` / `max`, ‏`presets`, ‏`theme`) נקבע בכל בורר בנפרד.
 
@@ -491,7 +493,7 @@ formatValue({ start: '2026-06-01', end: '2026-06-30' }, { calendar: 'gregorian' 
 | `getHoliday(date, { diaspora })`, `getRoshChodesh(date)` | `{ name, type }` או `null`. |
 | `getParasha(date, { diaspora })` | פרשת השבוע של שבת, או `null`. |
 | `getDayEvents(date, { diaspora })` | כל מה שיש באותו יום, כרשימה. |
-| `gregMonthNames(locale, format)` | 12 החודשים הלועזיים, בשמות או ב[תצוגה אחרת](#תצוגת-חודשים). |
+| `gregMonthNames(locale, format, leadingZero)` | 12 החודשים הלועזיים, בשמות או ב[תצוגה אחרת](#תצוגת-חודשים). |
 | `resolveLang(lang, element)`, `resolveLocale(lang)`, `langPreset(lang)` | השפה ש-`'auto'` נותן, וה-locale והטקסטים של שפה. |
 | `DEFAULT_LABELS`, `DEFAULT_LABELS_EN`, `MIN_DATE`, `MIN_ISO` | הטקסטים המובנים, והיום המוקדם ביותר שנתמך. |
 

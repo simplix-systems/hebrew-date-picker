@@ -254,6 +254,8 @@ export interface PickerOptions {
   hebrewMonthFormat?: MonthFormat;
   /** Which month `hebrewMonthFormat` counts from. Default 'tishrei'. */
   hebrewMonthNumbering?: HebrewMonthNumbering;
+  /** Month numbers below 10 with a leading zero: 02 / 02 Feb (true) or 2 / 2 Feb. Default true. */
+  monthLeadingZero?: boolean;
   /** Round (circular) day cells instead of square. Default false. */
   rounded?: boolean;
   /**
@@ -407,6 +409,8 @@ export interface GlobalConfig {
   hebrewMonthFormat: MonthFormat;
   /** Which month the Hebrew month numbers count from. Default 'tishrei'. */
   hebrewMonthNumbering: HebrewMonthNumbering;
+  /** Month numbers below 10 with a leading zero. Default true. */
+  monthLeadingZero: boolean;
   /** Round (circular) day cells by default. Default false. */
   rounded: boolean;
   /** Draw a border around the header nav/pills by default. Default true. */

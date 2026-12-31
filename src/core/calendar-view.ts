@@ -49,6 +49,7 @@ export interface CalendarViewOptions {
   gregorianMonthFormat?: PickerOptions['gregorianMonthFormat'];
   hebrewMonthFormat?: PickerOptions['hebrewMonthFormat'];
   hebrewMonthNumbering?: PickerOptions['hebrewMonthNumbering'];
+  monthLeadingZero?: boolean;
   highlightShabbat: boolean;
   highlightHolidays: boolean;
   showParasha: boolean;
@@ -113,6 +114,8 @@ export class CalendarView {
   /** The selected day (or the first day of the selected month / year). */
   private selected: ISODate | null;
   private gridView: GridView = null;
+  /** Rows of the day grid shown last; the months / years grids keep its height. */
+  private rows = 5;
   /** Last day-cell click, for manual double-click detection. */
   private lastClick: { iso: ISODate; t: number; jumps: boolean } | null = null;
   /** Years view: the year typed so far ("תשפז", "2027"). */
@@ -499,9 +502,10 @@ export class CalendarView {
 
   /** The month of `d` in a calendar, written as the options ask. */
   private monthText(d: Date, type: CalendarType = this.opt.type): string {
-    const { locale, gregorianMonthFormat, hebrewMonthFormat, hebrewMonthNumbering } = this.opt;
-    if (type === 'gregorian') return gregMonthNames(locale, gregorianMonthFormat)[d.getMonth()];
-    return monthText(hebMonthNumber(d, hebrewMonthNumbering), hebMonthName(d, locale), hebrewMonthFormat);
+    const { locale, gregorianMonthFormat, hebrewMonthFormat, hebrewMonthNumbering, monthLeadingZero } = this.opt;
+    if (type === 'gregorian') return gregMonthNames(locale, gregorianMonthFormat, monthLeadingZero)[d.getMonth()];
+    const n = hebMonthNumber(d, hebrewMonthNumbering);
+    return monthText(n, hebMonthName(d, locale), hebrewMonthFormat, monthLeadingZero);
   }
 
   /** A month shown by its number says its full name to screen readers — and on
@@ -512,7 +516,7 @@ export class CalendarView {
     if (((greg ? gregorianMonthFormat : hebrewMonthFormat) ?? 'name') === 'name') return;
     const name = greg ? gregMonthNames(locale)[d.getMonth()] : hebMonthName(d, locale);
     const n = greg ? d.getMonth() + 1 : hebMonthNumber(d, hebrewMonthNumbering);
-    b.setAttribute('aria-label', monthText(n, name, 'number-name'));
+    b.setAttribute('aria-label', monthText(n, name, 'number-name', this.opt.monthLeadingZero));
     if (this.opt.showTooltips && !b.title) b.title = name;
   }
 
@@ -603,6 +607,7 @@ export class CalendarView {
     const lead = first.getDay();
     const monthDays = greg ? last.getDate() : gregToHebParts(last).day;
     const total = Math.ceil((lead + monthDays) / 7) * 7;
+    this.rows = Math.max(5, total / 7);
     const todayISO = toISO(new Date());
     const cursorISO = toISO(this.greg);
     for (let i = 0; i < total; i++) {
@@ -718,6 +723,7 @@ export class CalendarView {
       `${yearTip(L.nextYear, year + 1)} (PgDn)`
     );
     const grid = el('div', 'hdp-mygrid hdp-mygrid-m');
+    grid.style.setProperty('--hdp-rows', String(this.rows));
     const dates = greg
       ? Array.from({ length: 12 }, (_, i) => makeGreg(year, i, this.greg.getDate()))
       : getMonthsForYear(year).map((m) => hebToGreg(year, m.num, this.heb.day)!);
@@ -745,6 +751,7 @@ export class CalendarView {
       'PgDn'
     );
     const grid = el('div', 'hdp-mygrid hdp-mygrid-y');
+    grid.style.setProperty('--hdp-rows', String(this.rows));
     const limited = this.opt.precision === 'year' || !!(this.opt.min || this.opt.max);
     for (let y = start; y < start + YEAR_BLOCK; y++) {
       // years before the Hebrew epoch are visible but not selectable
