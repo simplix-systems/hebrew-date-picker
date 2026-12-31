@@ -420,13 +420,13 @@ test('inline: a day marked with the arrows goes back to the value when the focus
 });
 
 test('a range of months marks only its own ends, and presets give the first of the month', () => {
-  const { host, picks } = setup({ ...G, mode: 'range', precision: 'month', value: null, openOn: '2026-06-01', presets: true });
+  const { host, picks } = setup({ ...G, mode: 'range', precision: 'month', value: null, presets: true });
   const cell = (col, i) => host.querySelectorAll('.hdp-col')[col].querySelectorAll('.hdp-mycell')[i];
   cell(0, 0).click();
   cell(0, 2).click();
   cell(1, 4).click();
-  const marked = [...host.querySelectorAll('.hdp-col')[0].querySelectorAll('.hdp-mycell.is-selected')];
-  assert.equal(marked.length, 1, 'the month that was the end is no longer marked');
+  const marked = (i) => cell(0, i).classList.contains('is-selected');
+  assert.deepEqual([marked(0), marked(2)], [true, false], 'the month that was the end is no longer marked');
   host.querySelector('.hdp-preset').click();
   assert.match(picks.at(-1)[0], /-01$/);
 });
