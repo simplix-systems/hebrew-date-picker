@@ -53,6 +53,18 @@ export type ISOValue = ISODate | { start: ISODate; end: ISODate } | null;
  */
 export type RangeBehavior = 'adjust' | 'restart';
 
+/**
+ * How the calendar writes a month:
+ * - 'name'        — February, אייר
+ * - 'number'      — 02
+ * - 'number-name' — 02 Feb, 08 אייר (Gregorian names are cut to three letters)
+ */
+export type MonthFormat = 'name' | 'number' | 'number-name';
+
+/** Which Hebrew month is number 1. From Tishrei, the months after Adar are one
+ * higher in a leap year (Nisan is 07 or 08); from Nisan they never move. */
+export type HebrewMonthNumbering = 'tishrei' | 'nisan';
+
 /** Parts of a Hebrew date. `month` is its identifier, e.g. "Tishri", "Adar I". */
 export interface HebrewParts {
   year: number;
@@ -236,6 +248,12 @@ export interface PickerOptions {
   lang?: LangOption;
   /** BCP-47 locale for month names + previews. Default: from `lang` / global config. */
   locale?: string;
+  /** How the Gregorian months are written in the calendar. Default 'name'. */
+  gregorianMonthFormat?: MonthFormat;
+  /** How the Hebrew months are written in the calendar. Default 'name'. */
+  hebrewMonthFormat?: MonthFormat;
+  /** Which month `hebrewMonthFormat` counts from. Default 'tishrei'. */
+  hebrewMonthNumbering?: HebrewMonthNumbering;
   /** Round (circular) day cells instead of square. Default false. */
   rounded?: boolean;
   /**
@@ -383,6 +401,12 @@ export interface GlobalConfig {
   timeStyle: TimeStyle;
   /** UI language ('auto' follows the page). Default 'he'. */
   lang: LangOption;
+  /** How the Gregorian months are written. Default 'name'. */
+  gregorianMonthFormat: MonthFormat;
+  /** How the Hebrew months are written. Default 'name'. */
+  hebrewMonthFormat: MonthFormat;
+  /** Which month the Hebrew month numbers count from. Default 'tishrei'. */
+  hebrewMonthNumbering: HebrewMonthNumbering;
   /** Round (circular) day cells by default. Default false. */
   rounded: boolean;
   /** Draw a border around the header nav/pills by default. Default true. */

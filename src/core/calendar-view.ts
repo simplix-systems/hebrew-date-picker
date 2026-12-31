@@ -10,7 +10,7 @@ import {
   hebYearGematriaFull,
   hebFullString,
   hebMonthName,
-  hebMonthYearLabel,
+  hebMonthNumber,
   parseHebYear
 } from './hebrew';
 import { isHebrewLocale } from './config';
@@ -24,6 +24,7 @@ import {
   isOutOfRange,
   isBlocked,
   gregMonthNames,
+  monthText,
   compareISO,
   addDays,
   MIN_DATE,
@@ -44,6 +45,10 @@ export interface CalendarViewOptions {
   precision: Precision;
   labels: PickerLabels;
   locale: string;
+  /** How months are written. Default: names. */
+  gregorianMonthFormat?: PickerOptions['gregorianMonthFormat'];
+  hebrewMonthFormat?: PickerOptions['hebrewMonthFormat'];
+  hebrewMonthNumbering?: PickerOptions['hebrewMonthNumbering'];
   highlightShabbat: boolean;
   highlightHolidays: boolean;
   showParasha: boolean;
@@ -405,13 +410,13 @@ export class CalendarView {
 
   /** Text too long for its place gets a smaller font instead of being cut: a
    * month beside a long year in the header ("אדר ב׳" and "תתקצ״ט"), and long
-   * years in the years grid. Runs on every render; call it after the calendar
+   * years and months in their grids. Runs on every render; call it after the calendar
    * was added to the page. */
   fit(retry = true): void {
     if (typeof getComputedStyle === 'undefined') return;
     const pills = [...this.root.querySelectorAll<HTMLElement>('.hdp-title .hdp-pill')];
-    const years = [...this.root.querySelectorAll<HTMLElement>('.hdp-mygrid-y .hdp-mycell')];
-    const first = pills[0] ?? years[0];
+    const cells = [...this.root.querySelectorAll<HTMLElement>('.hdp-mycell')];
+    const first = pills[0] ?? cells[0];
     if (!first) return;
     if (!first.clientWidth) {
       // not on the page yet: measure once it is
@@ -435,13 +440,13 @@ export class CalendarView {
       pills[0].parentElement!.style.gap = '2px';
       shrink(pills);
     }
-    // A year cell shows all of its text, so it is measured — with some air around it.
+    // A month / year cell shows all of its text, so it is measured — with some air around it.
     const textWidth = (e: HTMLElement): number => {
       const range = document.createRange();
       range.selectNodeContents(e);
       return range.getBoundingClientRect().width;
     };
-    if (years.length) shrink(years, (list) => list.some((e) => textWidth(e) > e.clientWidth - 8));
+    if (cells.length) shrink(cells, (list) => list.some((e) => textWidth(e) > e.clientWidth - 8));
   }
 
   private makeHeader(
@@ -492,6 +497,31 @@ export class CalendarView {
     return this.opt.type === 'gregorian' ? String(y) : hebYearGematria(y);
   }
 
+  /** The month of `d` in a calendar, written as the options ask. */
+  private monthText(d: Date, type: CalendarType = this.opt.type): string {
+    const { locale, gregorianMonthFormat, hebrewMonthFormat, hebrewMonthNumbering } = this.opt;
+    if (type === 'gregorian') return gregMonthNames(locale, gregorianMonthFormat)[d.getMonth()];
+    return monthText(hebMonthNumber(d, hebrewMonthNumbering), hebMonthName(d, locale), hebrewMonthFormat);
+  }
+
+  /** A month shown by its number says its full name to screen readers — and on
+   * hover, where the button has no other tooltip. */
+  private nameMonth(b: HTMLButtonElement, d: Date): void {
+    const { type, locale, gregorianMonthFormat, hebrewMonthFormat, hebrewMonthNumbering } = this.opt;
+    const greg = type === 'gregorian';
+    if (((greg ? gregorianMonthFormat : hebrewMonthFormat) ?? 'name') === 'name') return;
+    const name = greg ? gregMonthNames(locale)[d.getMonth()] : hebMonthName(d, locale);
+    const n = greg ? d.getMonth() + 1 : hebMonthNumber(d, hebrewMonthNumbering);
+    b.setAttribute('aria-label', monthText(n, name, 'number-name'));
+    if (this.opt.showTooltips && !b.title) b.title = name;
+  }
+
+  /** A Gregorian month and its year: "February 2026", "02/2026", "02 Feb 2026". */
+  private gregMonthYear(d: Date): string {
+    const sep = this.opt.gregorianMonthFormat === 'number' ? '/' : ' ';
+    return this.monthText(d, 'gregorian') + sep + d.getFullYear();
+  }
+
   private yearPill(): HTMLButtonElement {
     return this.pill(this.yearText(this.cursorYear()), this.opt.labels.pickYear, () => this.showGrid('years'));
   }
@@ -538,18 +568,19 @@ export class CalendarView {
   private renderDays(): void {
     const L = this.opt.labels;
     const greg = this.opt.type === 'gregorian';
-    const monthOf = (d: Date): string =>
-      greg ? gregMonthNames(this.opt.locale)[d.getMonth()] : hebMonthName(d, this.opt.locale);
     const prevYear = this.cursorYear() - 1;
     // Hebrew neighbors vary with the year's length, so their tooltips name the target.
     const named = (label: string, name: string): string => (greg ? label : `${label} - ${name}`);
+    const monthTip = (label: string, d: Date): string => named(label, hebMonthName(d, this.opt.locale));
+    const month = this.pill(this.monthText(this.greg), L.pickMonth, () => this.showGrid('months'));
+    this.nameMonth(month, this.greg);
 
     this.makeHeader(
-      [this.pill(monthOf(this.greg), L.pickMonth, () => this.showGrid('months')), this.yearPill()],
+      [month, this.yearPill()],
       () => this.browse(this.monthsAway(-1)),
       () => this.browse(this.monthsAway(1)),
-      `${named(L.prevMonth, monthOf(this.monthsAway(-1)))} (PgUp)`,
-      `${named(L.nextMonth, monthOf(this.monthsAway(1)))} (PgDn)`,
+      `${monthTip(L.prevMonth, this.monthsAway(-1))} (PgUp)`,
+      `${monthTip(L.nextMonth, this.monthsAway(1))} (PgDn)`,
       {
         onPrev: () => this.browse(this.yearsAway(-1)),
         onNext: () => this.browse(this.yearsAway(1)),
@@ -608,7 +639,7 @@ export class CalendarView {
   private gregHebSubtitle(first: Date, last: Date): string {
     const start = gregToHebParts(first);
     const end = gregToHebParts(last);
-    const name = (d: Date): string => hebMonthName(d, this.opt.locale);
+    const name = (d: Date): string => this.monthText(d, 'hebrew');
     // Subtitle shows the full year with the millennium prefix, e.g. ה׳תשפ״ו
     // (the pills/headers keep the short form).
     if (start.year === end.year && start.month === end.month) {
@@ -619,12 +650,12 @@ export class CalendarView {
   }
 
   private hebGregSubtitle(first: Date, last: Date): string {
-    const ms = gregMonthNames(this.opt.locale);
-    if (first.getFullYear() === last.getFullYear() && first.getMonth() === last.getMonth()) {
-      return `${ms[first.getMonth()]} ${first.getFullYear()}`;
-    }
-    const from = first.getFullYear() === last.getFullYear() ? '' : ` ${first.getFullYear()}`;
-    return `${ms[first.getMonth()]}${from} – ${ms[last.getMonth()]} ${last.getFullYear()}`;
+    const sameYear = first.getFullYear() === last.getFullYear();
+    if (sameYear && first.getMonth() === last.getMonth()) return this.gregMonthYear(first);
+    // A bare number keeps its year ("02/2026 – 03/2026"), a name can share it.
+    const shared = sameYear && this.opt.gregorianMonthFormat !== 'number';
+    const from = shared ? this.monthText(first, 'gregorian') : this.gregMonthYear(first);
+    return `${from} – ${this.gregMonthYear(last)}`;
   }
 
   // ----- Months / years grids -----
@@ -687,11 +718,13 @@ export class CalendarView {
       `${yearTip(L.nextYear, year + 1)} (PgDn)`
     );
     const grid = el('div', 'hdp-mygrid hdp-mygrid-m');
-    const cells: Array<[string, Date]> = greg
-      ? gregMonthNames(this.opt.locale).map((n, i) => [n, makeGreg(year, i, this.greg.getDate())])
-      : getMonthsForYear(year, this.opt.locale).map((m) => [m.name, hebToGreg(year, m.num, this.heb.day)!]);
-    cells.forEach(([name, date]) => {
-      grid.appendChild(this.unitCell(name, date, 'month', this.isUnitDisabled(date, 'month')));
+    const dates = greg
+      ? Array.from({ length: 12 }, (_, i) => makeGreg(year, i, this.greg.getDate()))
+      : getMonthsForYear(year).map((m) => hebToGreg(year, m.num, this.heb.day)!);
+    dates.forEach((date) => {
+      const cell = this.unitCell(this.monthText(date), date, 'month', this.isUnitDisabled(date, 'month'));
+      this.nameMonth(cell, date);
+      grid.appendChild(cell);
     });
     this.root.appendChild(grid);
   }
@@ -761,12 +794,14 @@ export class CalendarView {
     let text = '—';
     if (date && type === 'gregorian') {
       if (precision === 'year') text = hebYearGematriaFull(gregToHebParts(date).year);
-      else if (precision === 'month') text = hebMonthYearLabel(date, locale);
+      else if (precision === 'month') text = `${this.monthText(date, 'hebrew')} ${hebYearGematria(gregToHebParts(date).year)}`;
       else text = hebFullString(date, locale);
     } else if (date) {
       if (precision === 'year') text = String(date.getFullYear());
       else if (precision === 'month') {
-        text = new Intl.DateTimeFormat(locale, { month: 'long', year: 'numeric' }).format(date);
+        text = (this.opt.gregorianMonthFormat ?? 'name') === 'name'
+          ? new Intl.DateTimeFormat(locale, { month: 'long', year: 'numeric' }).format(date)
+          : this.gregMonthYear(date);
       } else {
         // Outside Hebrew the month is spelled out: "6/10/2026" is June or October,
         // depending on the reader.

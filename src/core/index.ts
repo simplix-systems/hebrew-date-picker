@@ -29,6 +29,7 @@ export {
   parseHebYear,
   hebFullString,
   hebMonthName,
+  hebMonthNumber,
   hebMonthYearLabel
 } from './hebrew';
 
@@ -64,6 +65,8 @@ export type {
   PickerValue,
   ISOValue,
   RangeBehavior,
+  MonthFormat,
+  HebrewMonthNumbering,
   HebrewParts,
   HebrewMonth,
   JewishEvent,

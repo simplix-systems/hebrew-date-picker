@@ -28,6 +28,8 @@ import type {
   TimeFormat,
   TimeStyle,
   PickerSize,
+  MonthFormat,
+  HebrewMonthNumbering,
   PickerResult,
   PickerLabels,
   PickerOptions,
@@ -86,6 +88,9 @@ export class HebrewDatePickerComponent
   @Input() timeStyle?: TimeStyle;
   @Input() lang?: LangOption;
   @Input() locale?: string;
+  @Input() gregorianMonthFormat?: MonthFormat;
+  @Input() hebrewMonthFormat?: MonthFormat;
+  @Input() hebrewMonthNumbering?: HebrewMonthNumbering;
   @Input() rounded?: boolean;
   @Input() headerBorder?: boolean;
   @Input() primaryColor?: string;

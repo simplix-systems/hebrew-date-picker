@@ -20,13 +20,18 @@ afterEach(() => {
 });
 
 const G = { calendar: 'gregorian', displayCalendar: 'gregorian' };
-const LOOK = { lang: 'en', rounded: true, outsideDays: false, headerBorder: false };
+const LOOK = {
+  lang: 'en', rounded: true, outsideDays: false, headerBorder: false,
+  gregorianMonthFormat: 'number', hebrewMonthFormat: 'number', hebrewMonthNumbering: 'nisan'
+};
 function assertLook(root) {
   const panel = root.querySelector('.hdp');
   assert.equal(panel.dir, 'ltr');
   assert.ok(panel.classList.contains('hdp-rounded'));
   assert.ok(panel.classList.contains('hdp-head-plain'));
   assert.equal(root.querySelector('.is-outside'), null);
+  assert.equal(root.querySelector('.hdp-pill').textContent, '06');
+  assert.match(root.querySelector('.hdp-sub').textContent, /^03 – 04 /, 'Sivan - Tamuz, from Nisan');
 }
 
 // ===== React =====
@@ -65,6 +70,17 @@ test('React: appearance props reach the picker, disabled updates in place', () =
   render(el({ ...LOOK, disabled: true }));
   assert.equal(host.querySelector('.hdp'), panel, 'not rebuilt');
   assert.ok(panel.classList.contains('hdp-disabled'));
+});
+
+// ===== Month formats as attributes =====
+
+test('Web Component: the month formats are attributes', () => {
+  const host = hostEl();
+  host.innerHTML = '<hebrew-date-picker calendar="hebrew" value="2027-04-22" hebrew-month-format="number" hebrew-month-numbering="nisan" gregorian-month-format="number-name"></hebrew-date-picker>';
+  assert.equal(host.querySelector('.hdp-pill').textContent, '01');
+  assert.equal(host.querySelector('.hdp-sub').textContent, '04 אפר – 05 מאי 2027');
+  host.firstElementChild.setAttribute('hebrew-month-format', 'number-name');
+  assert.equal(host.querySelector('.hdp-pill').textContent, '01 ניסן');
 });
 
 // ===== Vue =====

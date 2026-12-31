@@ -28,6 +28,8 @@ import type {
   TimeFormat,
   TimeStyle,
   PickerSize,
+  MonthFormat,
+  HebrewMonthNumbering,
   LangOption,
   Theme
 } from '../core/types';
@@ -60,6 +62,7 @@ const BOOL_ATTRS = [
 const OBSERVED = [
   'calendar', 'display-calendar', 'mode', 'precision', 'value', 'min', 'max', 'time-format', 'time-style',
   'lang', 'locale', 'theme', 'primary-color', 'size', 'placeholder', 'name', 'input-id', 'autocomplete',
+  'gregorian-month-format', 'hebrew-month-format', 'hebrew-month-numbering',
   'aria-label', 'range-behavior', 'disabled-dates', 'append-to', 'z-index',
   ...BOOL_ATTRS
 ];
@@ -216,6 +219,9 @@ export class HebrewDatePickerElement extends Base {
       timeStyle: (this.getAttribute('time-style') as TimeStyle) || undefined,
       lang: (this.getAttribute('lang') as LangOption) || undefined,
       locale: this.getAttribute('locale') || undefined,
+      gregorianMonthFormat: (this.getAttribute('gregorian-month-format') as MonthFormat) || undefined,
+      hebrewMonthFormat: (this.getAttribute('hebrew-month-format') as MonthFormat) || undefined,
+      hebrewMonthNumbering: (this.getAttribute('hebrew-month-numbering') as HebrewMonthNumbering) || undefined,
       theme: (this.getAttribute('theme') as Theme) || undefined,
       rounded: this.boolAttr('rounded'),
       headerBorder: this.boolAttr('header-border'),

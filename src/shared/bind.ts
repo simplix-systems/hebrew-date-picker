@@ -15,7 +15,7 @@ export const OPTION_KEYS = [
   'highlightShabbat', 'highlightHolidays', 'showParasha', 'showTooltips', 'outsideDays', 'diaspora',
   'displayCalendar', 'openOnInputClick', 'iconOnly', 'allowInput',
   'time', 'seconds', 'timeFormat', 'timeStyle',
-  'lang', 'locale', 'rounded', 'headerBorder', 'primaryColor', 'theme', 'size', 'compact',
+  'lang', 'locale', 'gregorianMonthFormat', 'hebrewMonthFormat', 'hebrewMonthNumbering', 'rounded', 'headerBorder', 'primaryColor', 'theme', 'size', 'compact',
   'closeOnSelect', 'rangeBehavior', 'emitPartial', 'closeOnAdjust', 'singleDayRange', 'labels'
 ] as const satisfies ReadonlyArray<keyof PickerOptions>;
 

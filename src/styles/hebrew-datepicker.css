@@ -306,6 +306,7 @@
   display: flex; align-items: center; justify-content: center; cursor: pointer;
   font: inherit; font-size: 15px; color: inherit;
   min-width: 0; /* cells shrink, so the grid never overflows the frame */
+  white-space: nowrap; /* a long month gets a smaller font, see fit() */
 }
 .hdp-mycell:hover { background: var(--hdp-primary-soft); border-color: var(--hdp-primary); }
 .hdp-mycell.is-in-range { background: var(--hdp-primary-soft); }

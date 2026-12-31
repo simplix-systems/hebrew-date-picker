@@ -23,6 +23,8 @@ import type {
   TimeFormat,
   TimeStyle,
   PickerSize,
+  MonthFormat,
+  HebrewMonthNumbering,
   Lang,
   LangOption,
   Theme
@@ -47,6 +49,9 @@ interface Resolved {
   seconds: boolean;
   timeFormat: TimeFormat;
   timeStyle: TimeStyle;
+  gregorianMonthFormat: MonthFormat;
+  hebrewMonthFormat: MonthFormat;
+  hebrewMonthNumbering: HebrewMonthNumbering;
   rounded: boolean;
   headerBorder: boolean;
   primaryColor: string;
@@ -195,6 +200,9 @@ export class DatePicker {
       seconds: options.seconds ?? g.seconds,
       timeFormat: options.timeFormat ?? g.timeFormat,
       timeStyle: options.timeStyle ?? g.timeStyle,
+      gregorianMonthFormat: options.gregorianMonthFormat ?? g.gregorianMonthFormat,
+      hebrewMonthFormat: options.hebrewMonthFormat ?? g.hebrewMonthFormat,
+      hebrewMonthNumbering: options.hebrewMonthNumbering ?? g.hebrewMonthNumbering,
       rounded: options.rounded ?? g.rounded,
       headerBorder: options.headerBorder ?? g.headerBorder,
       primaryColor: options.primaryColor ?? g.primaryColor,
@@ -1005,6 +1013,9 @@ export class DatePicker {
       precision: this.opt.precision,
       labels: this.opt.labels,
       locale: this.opt.locale,
+      gregorianMonthFormat: this.opt.gregorianMonthFormat,
+      hebrewMonthFormat: this.opt.hebrewMonthFormat,
+      hebrewMonthNumbering: this.opt.hebrewMonthNumbering,
       highlightShabbat: this.opt.highlightShabbat,
       highlightHolidays: this.opt.highlightHolidays,
       showParasha: this.opt.showParasha,

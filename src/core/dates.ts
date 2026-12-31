@@ -1,6 +1,6 @@
 // dates.ts - Gregorian helpers + ISO <-> Date conversion.
-import { getGlobalConfig } from './config';
-import type { ISODate, PickerOptions } from './types';
+import { getGlobalConfig, isHebrewLocale } from './config';
+import type { ISODate, MonthFormat, PickerOptions } from './types';
 
 /** A number as two digits: 7 → "07". */
 export function pad2(n: number): string {
@@ -69,10 +69,26 @@ export function clampToMin(d: Date): Date {
   return d.getTime() < MIN_DATE.getTime() ? new Date(MIN_DATE) : d;
 }
 
-/** Localized Gregorian month names (long). Default locale: the global config's. */
-export function gregMonthNames(locale: string = getGlobalConfig().locale): string[] {
-  const fmt = new Intl.DateTimeFormat(locale, { month: 'long' });
-  return Array.from({ length: 12 }, (_, i) => fmt.format(new Date(2021, i, 1)));
+/** A month by its number, its name or both, as `format` says. */
+export function monthText(n: number, name: string, format: MonthFormat = 'name'): string {
+  if (format === 'number') return pad2(n);
+  return format === 'number-name' ? `${pad2(n)} ${name}` : name;
+}
+
+/** The 12 Gregorian months: names ("פברואר"), numbers ("02") or both, with a short
+ * name ("02 פבר"). Default locale: the global config's. */
+export function gregMonthNames(
+  locale: string = getGlobalConfig().locale,
+  format: MonthFormat = 'name'
+): string[] {
+  const short = format === 'number-name';
+  // Intl's short Hebrew names are uneven ("ינו׳", "מרץ", "יוני"); ours are three letters.
+  const cut = short && isHebrewLocale(locale);
+  const fmt = new Intl.DateTimeFormat(locale, { month: short && !cut ? 'short' : 'long' });
+  return Array.from({ length: 12 }, (_, i) => {
+    const name = fmt.format(new Date(2021, i, 1));
+    return monthText(i + 1, cut ? name.slice(0, 3) : name, format);
+  });
 }
 
 /** Midnight-safe local Date for ANY year (0–99 and BCE included), or null when

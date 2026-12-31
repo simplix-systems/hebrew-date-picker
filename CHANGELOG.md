@@ -4,6 +4,16 @@ All notable changes to **hebrew-datepicker** are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and the
 [Keep a Changelog](https://keepachangelog.com/) format.
 
+## [1.16.0] — 2026-12-31
+
+### Added
+- `gregorianMonthFormat` and `hebrewMonthFormat`: how the calendar writes its
+  months — `'name'` (default), `'number'` (02) or `'number-name'` (02 פבר, 08 אייר).
+- `hebrewMonthNumbering`: whether the Hebrew numbers count from `'tishrei'`
+  (default) or `'nisan'`.
+- `hebMonthNumber(date, from)`, and a `format` argument for `gregMonthNames()`.
+- README: a table of the methods of `DatePicker` and `DateInput`.
+
 ## [1.15.0] — 2026-12-28
 
 ### Changed — check these when upgrading

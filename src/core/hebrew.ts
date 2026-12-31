@@ -3,7 +3,7 @@
 // The dates come from the fixed arithmetic of the Hebrew calendar, not from
 // Intl: some engines get a year wrong (ICU 74, in Node 18, is a day off through 5806),
 // so the answer would depend on the browser. Intl only supplies month names.
-import type { HebrewMonth, HebrewParts } from './types';
+import type { HebrewMonth, HebrewMonthNumbering, HebrewParts } from './types';
 import { getGlobalConfig } from './config';
 
 const monthFmtCache: Record<string, Intl.DateTimeFormat> = {};
@@ -157,6 +157,17 @@ export function hebMonthName(date: Date, locale: string = getGlobalConfig().loca
   return (monthNameCache[`${month}|${locale}`] ??= hebMonthFmt(locale)
     .format(hebToGreg(year, month, 15)!)
     .replace(/וון/g, 'ון'));
+}
+
+/** Number of the Hebrew month a date is in, counted from Tishrei (1-12, or 1-13 in a
+ * leap year) or from Nisan (Adar and Adar I are 12, Adar II is 13). */
+export function hebMonthNumber(date: Date, from: HebrewMonthNumbering = 'tishrei'): number {
+  const { year, month } = gregToHebParts(date);
+  const { months } = yearStructure(year);
+  const at = months.findIndex((m) => m.num === month);
+  if (from !== 'nisan') return at + 1;
+  const nisan = months.findIndex((m) => m.num === 'Nisan');
+  return at >= nisan ? at - nisan + 1 : at + 7;
 }
 
 /** Full Hebrew label, e.g. "ט״ו ניסן תשפ״ו". */

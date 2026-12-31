@@ -36,6 +36,83 @@ const title = (root, i = 0) => root.querySelectorAll('.hdp-title')[i].textConten
 const primary = (root) => root.querySelector('.hdp-btn-primary');
 const action = (root, text) => [...root.querySelectorAll('.hdp-actions .hdp-btn')].find((b) => b.textContent === text);
 
+// ===== Month formats =====
+
+const monthPill = (root) => root.querySelector('.hdp-title .hdp-pill');
+const sub = (root) => root.querySelector('.hdp-sub').textContent;
+const monthCells = (root) => {
+  monthPill(root).click();
+  return [...root.querySelectorAll('.hdp-mygrid-m .hdp-mycell')];
+};
+
+test('gregorianMonthFormat: number, number with a three-letter name, or the name', () => {
+  const at = (opts) => setup({ ...G, value: '2026-02-10', ...opts }).host;
+  assert.equal(monthPill(at({})).textContent, 'פברואר');
+  assert.equal(monthPill(at({})).getAttribute('aria-label'), null);
+
+  const number = at({ gregorianMonthFormat: 'number' });
+  assert.equal(monthPill(number).textContent, '02');
+  assert.equal(monthPill(number).getAttribute('aria-label'), '02 פברואר');
+  assert.deepEqual(monthCells(number).map((c) => c.textContent),
+    ['01', '02', '03', '04', '05', '06', '07', '08', '09', '10', '11', '12']);
+
+  const both = monthCells(at({ gregorianMonthFormat: 'number-name' }));
+  assert.deepEqual(both.map((c) => c.textContent), ['01 ינו', '02 פבר', '03 מרץ', '04 אפר', '05 מאי', '06 יונ',
+    '07 יול', '08 אוג', '09 ספט', '10 אוק', '11 נוב', '12 דצמ']);
+  assert.equal(both[0].title, 'ינואר', 'the full name on hover');
+  assert.equal(monthPill(at({ gregorianMonthFormat: 'number-name', lang: 'en' })).textContent, '02 Feb');
+  assert.equal(monthPill(at({ gregorianMonthFormat: 'other' })).textContent, 'פברואר', 'an unknown format: names');
+});
+
+test('gregorianMonthFormat also shows on the Hebrew calendar, where Gregorian months appear', () => {
+  const at = (gregorianMonthFormat, value) => sub(setup({ calendar: 'hebrew', value, gregorianMonthFormat }).host);
+  // Shevat 5786 = 19 Jan - 17 Feb 2026; Tevet 5786 = 21 Dec 2025 - 18 Jan 2026
+  assert.equal(at('name', '2026-02-10'), 'ינואר – פברואר 2026');
+  assert.equal(at('number', '2026-02-10'), '01/2026 – 02/2026');
+  assert.equal(at('number-name', '2026-02-10'), '01 ינו – 02 פבר 2026');
+  assert.equal(at('number', '2026-01-10'), '12/2025 – 01/2026');
+  assert.equal(at('number-name', '2026-01-10'), '12 דצמ 2025 – 01 ינו 2026');
+  // The Hebrew month itself keeps its name.
+  assert.equal(monthPill(setup({ calendar: 'hebrew', value: '2026-02-10', gregorianMonthFormat: 'number' }).host).textContent, 'שבט');
+});
+
+test('hebrewMonthFormat is separate, and counts from Tishrei or from Nisan', () => {
+  const at = (value, opts) => setup({ calendar: 'hebrew', value, hebrewMonthFormat: 'number', ...opts }).host;
+  const cells = (value, opts) => monthCells(at(value, opts)).map((c) => c.textContent);
+  const leap = '2027-04-22'; // 15 Nisan 5787, a leap year
+  const common = '2026-04-02'; // 15 Nisan 5786
+  assert.equal(monthPill(at(common)).textContent, '07');
+  assert.equal(monthPill(at(leap)).textContent, '08');
+  assert.equal(monthPill(at(leap)).getAttribute('aria-label'), '08 ניסן');
+  assert.deepEqual(cells(leap), ['01', '02', '03', '04', '05', '06', '07', '08', '09', '10', '11', '12', '13']);
+  const nisan = { hebrewMonthNumbering: 'nisan' };
+  assert.equal(monthPill(at(leap, nisan)).textContent, '01');
+  assert.deepEqual(cells(common, nisan), ['07', '08', '09', '10', '11', '12', '01', '02', '03', '04', '05', '06']);
+  assert.deepEqual(cells(leap, nisan), ['07', '08', '09', '10', '11', '12', '13', '01', '02', '03', '04', '05', '06']);
+  assert.deepEqual(cells(common, { hebrewMonthFormat: 'number-name' }).slice(5, 7), ['06 אדר', '07 ניסן']);
+  // The Hebrew months under a Gregorian title follow it; the Gregorian title doesn't.
+  const greg = setup({ ...G, value: '2026-04-02', hebrewMonthFormat: 'number' }).host;
+  assert.equal(monthPill(greg).textContent, 'אפריל');
+  assert.equal(sub(greg), '07 – 08 ה׳תשפ״ו');
+});
+
+test('month formats at month precision: the preview follows, the picked value does not change', () => {
+  const formats = { gregorianMonthFormat: 'number', hebrewMonthFormat: 'number-name' };
+  const g = setup({ ...G, ...formats, precision: 'month', value: '2026-02-01' });
+  assert.match(g.host.querySelector('.hdp-preview').textContent, /: \d\d שבט תשפ״ו$/);
+  g.host.querySelectorAll('.hdp-mycell')[4].click();
+  assert.deepEqual(g.picks, ['2026-05-01']);
+  const heb = setup({ calendar: 'hebrew', ...formats, precision: 'month', value: '2026-04-02' });
+  assert.match(heb.host.querySelector('.hdp-preview').textContent, /: 04\/2026$/);
+});
+
+test('month formats can be the app\'s default', () => {
+  setGlobalConfig({ gregorianMonthFormat: 'number', hebrewMonthFormat: 'number', hebrewMonthNumbering: 'nisan' });
+  assert.equal(monthPill(setup({ ...G, value: '2026-02-10' }).host).textContent, '02');
+  assert.equal(monthPill(setup({ calendar: 'hebrew', value: '2026-04-02' }).host).textContent, '01');
+  assert.equal(monthPill(setup({ ...G, value: '2026-02-10', gregorianMonthFormat: 'name' }).host).textContent, 'פברואר');
+});
+
 // ===== Opening and closing =====
 
 test('onClose reports the reason once, and only for a popup that was open', () => {

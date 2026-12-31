@@ -212,6 +212,9 @@ new DateInput({ value: '2026-06-16' }).attach({
 | `lang` | `'he' \| 'en' \| 'auto'` | `'he'` | שפת הממשק: תוויות, שמות חודשים וכיוון; `labels` עדיין גובר. ‏`'auto'` הולך לפי הדף — מאפיין `lang` הקרוב, אחר כך `<html lang>`, ואם אין אז עברית — ומתעדכן כשהוא משתנה. |
 | `locale` | `string` | לפי `lang` | ה-locale של שמות החודשים והתצוגה המקדימה (`'he-IL'`, `'en-US'`, `'fr'`…). |
 | `seconds` | `boolean` | `false` | בחירת שניות גם (`"YYYY-MM-DDTHH:mm:ss"`). דורש `time`. |
+| `gregorianMonthFormat` | `'name' \| 'number' \| 'number-name'` | `'name'` | איך נכתבים החודשים הלועזיים בלוח, ראו [תצוגת חודשים](#תצוגת-חודשים). |
+| `hebrewMonthFormat` | `'name' \| 'number' \| 'number-name'` | `'name'` | אותו דבר לחודשים העבריים, בנפרד. |
+| `hebrewMonthNumbering` | `'tishrei' \| 'nisan'` | `'tishrei'` | איזה חודש עברי הוא מספר 1. |
 | `rounded` | `boolean` | `false` | תאי ימים עגולים במקום מרובעים. |
 | `headerBorder` | `boolean` | `true` | מסגרת סביב חיצי הניווט וה-pills של הכותרת. `false` = כותרת ללא מסגרת (שום דבר אחר לא משתנה). |
 | `showTooltips` | `boolean` | `true` | טולטיפ של קיצורי מקלדת על הפקדים. |
@@ -255,7 +258,25 @@ new DateInput({ value: '2026-06-16' }).attach({
 - טווח מדווח פעם אחת, כששני הימים נבחרו. "התחיל טווח" נותן את היום הראשון.
 - "נסגר" נותן את הסיבה: ‏`'select'`, ‏`'escape'`, ‏`'tab'`, ‏`'outside'` או `'api'`.
 
-את `DatePicker` ו-`DateInput` של הליבה אפשר להפעיל בזמן ריצה עם `setValue()`, ‏`setLang()` (`DatePicker`), ‏`setTheme()` (`DatePicker`), ‏`setDisabled()`, ‏`setReadonly()`, ‏`update()`, ‏`close()` ו-`destroy()`. ‏`update({ … })` משנה את `presets`, ‏`disabledDates`, ‏`isDateDisabled`, ‏`appendTo`, ‏`zIndex` ואת מאפייני השדה בלי לסגור חלונית פתוחה. העוטפים עושים זאת לבד.
+**המתודות של מחלקות הליבה**
+
+| מתודה | `DatePicker` | `DateInput` | |
+| --- | --- | --- | --- |
+| `mount(element)` | כן | כן | הצבת הלוח / השדה בדף. |
+| `attach({ anchor, input, … })` | | כן | הפעלת שדה שכבר קיים בדף. |
+| `open()` | `open(anchor)` | כן | פתיחת החלונית, ליד `anchor`. |
+| `close()` | כן | כן | סגירה. |
+| `opened` (מאפיין) | כן | | האם החלונית פתוחה. |
+| `getValue()` | התוצאה, ‏`{ iso, type }` | ערך ה-ISO, או `null` | הערך הנוכחי. |
+| `setValue(value)` | כן | כן | שינוי הערך, בלי אירוע. |
+| `setDisabled(on)`, `setReadonly(on)` | כן | כן | החלפת המצבים האלה. |
+| `update({ … })` | כן | כן | שינוי `presets`, ‏`disabledDates`, ‏`isDateDisabled`, ‏`appendTo`, ‏`zIndex` ומאפייני השדה בלי לסגור חלונית פתוחה. |
+| `setLang(lang)`, `setTheme(theme)` | כן | | החלפת השפה / ערכת הצבע. |
+| `focus()`, `pressKey(key, shift)` | כן | | העברת הפוקוס ללוח; ביצוע מקש בתוכו. |
+| `refreshContrast()` | כן | | חישוב מחדש של צבע הטקסט, אחרי שה-CSS שלך שינה את `--hdp-primary`. |
+| `destroy()` | כן | כן | הסרה, יחד עם המאזינים. |
+
+העוטפים קוראים להן לבד כש-prop משתנה.
 
 ל-`DatePicker` יש עוד שתי אפשרויות, לחלונית שנפתחת משדה שלך. ‏`DateInput` והעוטפים קובעים אותן לבד:
 
@@ -277,6 +298,23 @@ const isDateDisabled = (iso) => {
 ```
 
 יום חסום אי אפשר לבחור בלחיצה, בהקלדה, בהדבקה או במקלדת. טווח יכול לעבור מעליו, אבל לא להתחיל או להסתיים בו; טווח מהיר מתקצר לחלק הפנוי שלו. ברזולוציית חודש / שנה הכלל נשאל על היום הראשון של החודש / השנה.
+
+### תצוגת חודשים
+
+```html
+<HebrewDatePicker v-model="date" gregorian-month-format="number-name" hebrew-month-format="number" />
+```
+
+| ערך | `gregorianMonthFormat` | `hebrewMonthFormat` |
+| --- | --- | --- |
+| `'name'` (ברירת מחדל) | פברואר | אייר |
+| `'number'` | 02 | 08 |
+| `'number-name'` | 02 פבר | 08 אייר |
+
+- כל אפשרות חלה על החודשים שלה בכל מקום שהלוח מציג אותם: הכותרת, רשת החודשים, השורה שמתחת לכותרת, והתצוגה המקדימה בבורר חודשים. הטקסט שבשדה והערך לא משתנים.
+- ליד מספר, השם הלועזי מקוצר: שלוש האותיות הראשונות בעברית, והשם המקוצר של השפה בשפות אחרות. שמות החודשים העבריים נשארים מלאים.
+- החודשים העבריים נספרים מתשרי, לפי הסדר ברשת. אחרי אדר המספר גדול באחד בשנה מעוברת: ניסן הוא 07, או 08. עם `hebrewMonthNumbering: 'nisan'` ניסן הוא תמיד 01, תשרי 07, אדר (וגם אדר א׳) 12 ואדר ב׳ 13.
+- חודש שמוצג במספר שומר על השם המלא לקוראי מסך, וגם כטולטיפ ברשת החודשים.
 
 ### דוגמה — חודשים בלבד
 
@@ -360,13 +398,13 @@ export default defineNuxtPlugin(() => {
 
 ‏`getGlobalConfig()` מחזיר את ההגדרות הנוכחיות; ‏`resetGlobalConfig()` מאפס לברירות המחדל.
 
-**אפשר לקבוע גלובלית:** `calendar`, ‏`displayCalendar`, ‏`lang`, ‏`locale`, ‏`labels`, ‏`size`, ‏`primaryColor`, ‏`rounded`, ‏`headerBorder`, ‏`compact`, ‏`outsideDays`, ‏`diaspora`, ‏`highlightShabbat`, ‏`highlightHolidays`, ‏`showParasha`, ‏`showTooltips`, ‏`time`, ‏`seconds`, ‏`timeFormat`, ‏`timeStyle`, ‏`closeOnSelect`, ‏`rangeBehavior`, ‏`singleDayRange`, ‏`emitPartial`, ‏`zIndex`.
+**אפשר לקבוע גלובלית:** `calendar`, ‏`displayCalendar`, ‏`lang`, ‏`locale`, ‏`labels`, ‏`size`, ‏`primaryColor`, ‏`gregorianMonthFormat`, ‏`hebrewMonthFormat`, ‏`hebrewMonthNumbering`, ‏`rounded`, ‏`headerBorder`, ‏`compact`, ‏`outsideDays`, ‏`diaspora`, ‏`highlightShabbat`, ‏`highlightHolidays`, ‏`showParasha`, ‏`showTooltips`, ‏`time`, ‏`seconds`, ‏`timeFormat`, ‏`timeStyle`, ‏`closeOnSelect`, ‏`rangeBehavior`, ‏`singleDayRange`, ‏`emitPartial`, ‏`zIndex`.
 
 כל השאר (כמו `value`, ‏`mode`, ‏`min` / `max`, ‏`presets`, ‏`theme`) נקבע בכל בורר בנפרד.
 
 ### טקסטים שניתן לדרוס
 
-‏`gregorianTab`, `hebrewTab`, `today`, `clear`, `confirm`, `rangeStart`, `rangeEnd`, `pickMonth`, `pickYear`, `prevMonth`, `nextMonth`, `prevYear`, `nextYear`, `jumpPrevYear`, `jumpNextYear`, `hebrewPreview`, `gregorianPreview`, `openPicker` (השם הנגיש של כפתור הסמל), `popupTitle` (השם הנגיש של החלונית), `pickTime`, `hour`, `minute`, `second` (הכפתור שגולל חלונית קצרה אל השעה), `presetToday`, `presetYesterday`, `presetLast7Days`, `presetLast30Days`, `presetThisMonth`, `presetLastMonth`, `presetThisYear`, `presetLastYear`, `presetCustom`, `weekdays` (מערך של 7, ראשון תחילה).
+‏`gregorianTab`, `hebrewTab`, `today`, `clear`, `confirm`, `rangeStart`, `rangeEnd`, `pickMonth`, `pickYear`, `prevMonth`, `nextMonth`, `prevYear`, `nextYear`, `jumpPrevYear`, `jumpNextYear`, `hebrewPreview`, `gregorianPreview`, `openPicker` (השם הנגיש של כפתור הסמל), `popupTitle` (השם הנגיש של החלונית), `pickTime` (הכפתור שגולל חלונית קצרה אל השעה), `hour`, `minute`, `second` (שמות פקדי השעה), `presetToday`, `presetYesterday`, `presetLast7Days`, `presetLast30Days`, `presetThisMonth`, `presetLastMonth`, `presetThisYear`, `presetLastYear`, `presetCustom`, `weekdays` (מערך של 7, ראשון תחילה).
 
 תוויות גלובליות שייכות ל-`lang` הגלובלי; בורר בשפה האחרת נשאר עם התוויות שלו.
 
@@ -445,6 +483,7 @@ formatValue({ start: '2026-06-01', end: '2026-06-30' }, { calendar: 'gregorian' 
 | `resultValue(result)` | הערך עצמו מתוך תוצאה של `onSelect`, ‏`null` אחרי ניקוי. |
 | `gregToHebParts(date)`, `hebToGreg(year, month, day)` | לועזי ↔ עברי. שמות החודשים: `'Tishri'`, `'Heshvan'`, `'Kislev'`, `'Tevet'`, `'Shevat'`, `'Adar'` (`'Adar I'` / `'Adar II'`), `'Nisan'`, `'Iyar'`, `'Sivan'`, `'Tamuz'`, `'Av'`, `'Elul'`. |
 | `hebFullString(date)`, `hebMonthName(date)`, `hebMonthYearLabel(date)` | "א׳ תמוז תשפ״ו", "תמוז", "תמוז תשפ״ו". |
+| `hebMonthNumber(date, from)` | מספר החודש העברי, מ-`'tishrei'` (ברירת מחדל) או מ-`'nisan'`. |
 | `hebDayGematria(day)`, `hebYearGematria(year)`, `hebYearGematriaFull(year)` | "ט״ז", "תשפ״ו", "ה׳תשפ״ו". |
 | `parseHebYear(text)` | שנה באותיות ← `{ year, full }`: ‏"תשפ״ז" ← `{ year: 787, full: false }`, ‏"ה׳תשפ״ז" ← `{ year: 5787, full: true }`; ‏`null` כשאין אותיות. |
 | `getMonthsForYear(year)`, `buildYear(year)` | חודשי שנה עברית: `{ num, name, firstGreg, days }`. ‏`buildYear` אומר גם אם השנה מעוברת. |
@@ -452,7 +491,7 @@ formatValue({ start: '2026-06-01', end: '2026-06-30' }, { calendar: 'gregorian' 
 | `getHoliday(date, { diaspora })`, `getRoshChodesh(date)` | `{ name, type }` או `null`. |
 | `getParasha(date, { diaspora })` | פרשת השבוע של שבת, או `null`. |
 | `getDayEvents(date, { diaspora })` | כל מה שיש באותו יום, כרשימה. |
-| `gregMonthNames(locale)` | 12 שמות החודשים הלועזיים. |
+| `gregMonthNames(locale, format)` | 12 החודשים הלועזיים, בשמות או ב[תצוגה אחרת](#תצוגת-חודשים). |
 | `resolveLang(lang, element)`, `resolveLocale(lang)`, `langPreset(lang)` | השפה ש-`'auto'` נותן, וה-locale והטקסטים של שפה. |
 | `DEFAULT_LABELS`, `DEFAULT_LABELS_EN`, `MIN_DATE`, `MIN_ISO` | הטקסטים המובנים, והיום המוקדם ביותר שנתמך. |
 

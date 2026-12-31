@@ -217,6 +217,9 @@ Every option works as a prop (Vue/React/Svelte/Angular) and as a `DatePicker` co
 | `timeStyle` | `'native' \| 'dropdown' \| 'stepper' \| 'clock'` | `'dropdown'` | `native` = the device/OS time picker; `dropdown` = select menus; `stepper` = up/down steppers; `clock` = analog clock dial. (`normal`→dropdown, `mobile`→clock still accepted.) |
 | `lang` | `'he' \| 'en' \| 'auto'` | `'he'` | UI language: labels, month names and direction; `labels` still override. `'auto'` follows the page — the nearest `lang` attribute, then `<html lang>`, else Hebrew — and keeps following when it changes. |
 | `locale` | `string` | by `lang` | Locale of the month names and the previews (`'he-IL'`, `'en-US'`, `'fr'`…). |
+| `gregorianMonthFormat` | `'name' \| 'number' \| 'number-name'` | `'name'` | How the Gregorian months are written in the calendar, see [Month formats](#month-formats). |
+| `hebrewMonthFormat` | `'name' \| 'number' \| 'number-name'` | `'name'` | The same for the Hebrew months, set separately. |
+| `hebrewMonthNumbering` | `'tishrei' \| 'nisan'` | `'tishrei'` | Which Hebrew month is number 1. |
 | `rounded` | `boolean` | `false` | Circular day cells instead of square. |
 | `headerBorder` | `boolean` | `true` | Draw a border around the header nav arrows and month/year pills. Set `false` for a borderless header (nothing else changes). |
 | `primaryColor` | `string` | — | Accent color for the confirm button & selected day (any CSS color). |
@@ -254,7 +257,25 @@ Every option works as a prop (Vue/React/Svelte/Angular) and as a `DatePicker` co
 - A range is reported once, when both days are picked. "Range started" gives the first day.
 - "Closed" gives the reason: `'select'`, `'escape'`, `'tab'`, `'outside'` or `'api'`.
 
-The core `DatePicker` / `DateInput` can be driven at runtime with `setValue()`, `setLang()` (`DatePicker`), `setTheme()` (`DatePicker`), `setDisabled()`, `setReadonly()`, `update()`, `close()` and `destroy()`. `update({ … })` changes `presets`, `disabledDates`, `isDateDisabled`, `appendTo`, `zIndex` and the field's attributes without closing an open popup. The wrappers do that by themselves.
+**Methods of the core classes**
+
+| Method | `DatePicker` | `DateInput` | |
+| --- | --- | --- | --- |
+| `mount(element)` | yes | yes | Put the calendar / the field in the page. |
+| `attach({ anchor, input, … })` | | yes | Drive a field that is already in the page. |
+| `open()` | `open(anchor)` | yes | Open the popup, beside `anchor`. |
+| `close()` | yes | yes | Close it. |
+| `opened` (property) | yes | | Whether the popup is open. |
+| `getValue()` | the result, `{ iso, type }` | the ISO value, or `null` | The current value. |
+| `setValue(value)` | yes | yes | Change it, without an event. |
+| `setDisabled(on)`, `setReadonly(on)` | yes | yes | Switch these states. |
+| `update({ … })` | yes | yes | Change `presets`, `disabledDates`, `isDateDisabled`, `appendTo`, `zIndex` and the field's attributes without closing an open popup. |
+| `setLang(lang)`, `setTheme(theme)` | yes | | Change the language / the color theme. |
+| `focus()`, `pressKey(key, shift)` | yes | | Move the focus into the calendar; act on a key there. |
+| `refreshContrast()` | yes | | Work out the text color again, after your own CSS changed `--hdp-primary`. |
+| `destroy()` | yes | yes | Remove it, with its listeners. |
+
+The wrappers call these by themselves when a prop changes.
 
 `DatePicker` has two more options, for a popup you open from a field of your own. `DateInput` and the wrappers set them by themselves:
 
@@ -276,6 +297,23 @@ const isDateDisabled = (iso) => {
 ```
 
 Blocked days can't be clicked, typed, pasted or picked from the keyboard. A range may pass over them, but can't start or end on one; a preset is shortened to its free part. At month / year precision the rule is asked about the first day of the month / year.
+
+### Month formats
+
+```html
+<HebrewDatePicker v-model="date" gregorian-month-format="number-name" hebrew-month-format="number" />
+```
+
+| Value | `gregorianMonthFormat` | `hebrewMonthFormat` |
+| --- | --- | --- |
+| `'name'` (default) | פברואר / February | אייר |
+| `'number'` | 02 | 08 |
+| `'number-name'` | 02 פבר / 02 Feb | 08 אייר |
+
+- Each option covers its own months wherever the calendar shows them: the header, the month grid, the line under the header, and the preview of a month picker. The text in the field and the value don't change.
+- Next to a number, a Gregorian name is short: its first three letters in Hebrew, the locale's short name elsewhere. Hebrew month names stay whole.
+- Hebrew months count from Tishrei, in the order of the grid. After Adar they are one higher in a leap year: Nisan is 07, or 08. With `hebrewMonthNumbering: 'nisan'`, Nisan is always 01, Tishrei 07, Adar (and Adar I) 12 and Adar II 13.
+- A month shown by its number keeps its full name for screen readers, and as a tooltip in the month grid.
 
 ### Month-only example
 
@@ -360,13 +398,13 @@ export default defineNuxtPlugin(() => {
 
 `getGlobalConfig()` returns the current snapshot; `resetGlobalConfig()` restores library defaults.
 
-**Can be set globally:** `calendar`, `displayCalendar`, `lang`, `locale`, `labels`, `size`, `primaryColor`, `rounded`, `headerBorder`, `compact`, `outsideDays`, `diaspora`, `highlightShabbat`, `highlightHolidays`, `showParasha`, `showTooltips`, `time`, `seconds`, `timeFormat`, `timeStyle`, `closeOnSelect`, `rangeBehavior`, `singleDayRange`, `emitPartial`, `zIndex`.
+**Can be set globally:** `calendar`, `displayCalendar`, `lang`, `locale`, `labels`, `size`, `primaryColor`, `gregorianMonthFormat`, `hebrewMonthFormat`, `hebrewMonthNumbering`, `rounded`, `headerBorder`, `compact`, `outsideDays`, `diaspora`, `highlightShabbat`, `highlightHolidays`, `showParasha`, `showTooltips`, `time`, `seconds`, `timeFormat`, `timeStyle`, `closeOnSelect`, `rangeBehavior`, `singleDayRange`, `emitPartial`, `zIndex`.
 
 Everything else (such as `value`, `mode`, `min` / `max`, `presets`, `theme`) is set on each picker.
 
 ### Overridable labels
 
-`gregorianTab`, `hebrewTab`, `today`, `clear`, `confirm`, `rangeStart`, `rangeEnd`, `pickMonth`, `pickYear`, `prevMonth`, `nextMonth`, `prevYear`, `nextYear`, `jumpPrevYear`, `jumpNextYear`, `hebrewPreview`, `gregorianPreview`, `openPicker` (accessible name of the icon button), `popupTitle` (accessible name of the popup), `pickTime`, `hour`, `minute`, `second` (the button that scrolls a short popup to the time), `presetToday`, `presetYesterday`, `presetLast7Days`, `presetLast30Days`, `presetThisMonth`, `presetLastMonth`, `presetThisYear`, `presetLastYear`, `presetCustom`, `weekdays` (array of 7, Sunday-first).
+`gregorianTab`, `hebrewTab`, `today`, `clear`, `confirm`, `rangeStart`, `rangeEnd`, `pickMonth`, `pickYear`, `prevMonth`, `nextMonth`, `prevYear`, `nextYear`, `jumpPrevYear`, `jumpNextYear`, `hebrewPreview`, `gregorianPreview`, `openPicker` (accessible name of the icon button), `popupTitle` (accessible name of the popup), `pickTime` (the button that scrolls a short popup to the time), `hour`, `minute`, `second` (names of the time controls), `presetToday`, `presetYesterday`, `presetLast7Days`, `presetLast30Days`, `presetThisMonth`, `presetLastMonth`, `presetThisYear`, `presetLastYear`, `presetCustom`, `weekdays` (array of 7, Sunday-first).
 
 Global labels belong to the global `lang`; a picker in the other language keeps its own.
 
@@ -445,6 +483,7 @@ formatValue({ start: '2026-06-01', end: '2026-06-30' }, { calendar: 'gregorian' 
 | `resultValue(result)` | The plain value of an `onSelect` result, `null` when cleared. |
 | `gregToHebParts(date)`, `hebToGreg(year, month, day)` | Gregorian ↔ Hebrew. Months are named `'Tishri'`, `'Heshvan'`, `'Kislev'`, `'Tevet'`, `'Shevat'`, `'Adar'` (`'Adar I'` / `'Adar II'`), `'Nisan'`, `'Iyar'`, `'Sivan'`, `'Tamuz'`, `'Av'`, `'Elul'`. |
 | `hebFullString(date)`, `hebMonthName(date)`, `hebMonthYearLabel(date)` | "א׳ תמוז תשפ״ו", "תמוז", "תמוז תשפ״ו". |
+| `hebMonthNumber(date, from)` | The number of the Hebrew month, counted from `'tishrei'` (default) or `'nisan'`. |
 | `hebDayGematria(day)`, `hebYearGematria(year)`, `hebYearGematriaFull(year)` | "ט״ז", "תשפ״ו", "ה׳תשפ״ו". |
 | `parseHebYear(text)` | A year in Hebrew letters → `{ year, full }`: "תשפ״ז" → `{ year: 787, full: false }`, "ה׳תשפ״ז" → `{ year: 5787, full: true }`; `null` without letters. |
 | `getMonthsForYear(year)`, `buildYear(year)` | The months of a Hebrew year: `{ num, name, firstGreg, days }`. `buildYear` also says whether it is a leap year. |
@@ -452,7 +491,7 @@ formatValue({ start: '2026-06-01', end: '2026-06-30' }, { calendar: 'gregorian' 
 | `getHoliday(date, { diaspora })`, `getRoshChodesh(date)` | `{ name, type }` or `null`. |
 | `getParasha(date, { diaspora })` | The weekly portion of a Shabbat, or `null`. |
 | `getDayEvents(date, { diaspora })` | Everything on that day, as a list. |
-| `gregMonthNames(locale)` | The 12 Gregorian month names. |
+| `gregMonthNames(locale, format)` | The 12 Gregorian months, as names or in another [month format](#month-formats). |
 | `resolveLang(lang, element)`, `resolveLocale(lang)`, `langPreset(lang)` | The language `'auto'` gives, and the locale and texts of a language. |
 | `DEFAULT_LABELS`, `DEFAULT_LABELS_EN`, `MIN_DATE`, `MIN_ISO` | The built-in texts, and the earliest supported day. |
 
